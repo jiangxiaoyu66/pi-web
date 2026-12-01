@@ -84,9 +84,9 @@ test("the files tab's keys: the folder's five, then the tree's two views, always
   // is the tab's.
   assert.deepEqual(keyLabels(row), [
     "Open workspace terminal",
-    "Open in file manager",
     "Open in editor…",
-    "Upload files to project root",
+    "Upload to project root expanded=false",
+    "New folder",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",
@@ -100,9 +100,9 @@ test("the files tab's keys: the folder's five, then the tree's two views, always
   // Without a terminal (no onOpenTerminal) the other six stay; the files
   // tab leaves it out where the row below the sessions disables it.
   assert.deepEqual(keyLabels(actionsRow(render({ selectedCwd: "/work/alpha" }))), [
-    "Open in file manager",
     "Open in editor…",
-    "Upload files to project root",
+    "Upload to project root expanded=false",
+    "New folder",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",

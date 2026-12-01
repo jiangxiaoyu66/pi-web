@@ -52,6 +52,10 @@ ${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-web/mcp-categories.json
 7. 记录结果、已知限制和回退点；获准后合入并推送 `miro/main`，同步 `miro/dev`。官方镜像 `main` 仅快进到已经验证的目标。
 8. 在干净的 `miro/main` 重启已有服务，检查页面、API、日志及实际依赖版本。当前聊天可能随服务重启中断，重启前将进度写入交接记录。
 
+## 当前升级候选（2026-12-01，尚未提交/部署）
+
+`sync/0.20.0-20261201` 从 `58d164f6` 合并固定官方 v0.20.0 `ef517d7c86c6f2fbc66a901d6ff2f2215f905116`，Pi 全包精确 `1.7.0`。仓库跟踪 `package-lock.json`，发布 workflow 使用 `npm ci`；本轮按该锁安装（包括 devDependencies）验证，不再假设仓库不带锁。恢复点、保留定制、测试和未验证项见 [升级记录](miro-upgrade-2026-12-01.md)。此候选不代表 `miro/main` 或本机服务已升级。
+
 ## 本次迁移起点（2026-11-25）
 
 - 原工作分支：`feat/open-in-editor`，HEAD `28b594718e23a3a1c3653be3aaebfa8dd29e6519`；大量定制此前未提交。

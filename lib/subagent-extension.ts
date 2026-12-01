@@ -13,6 +13,7 @@ import {
 } from "./subagents";
 import { MAX_SUBAGENT_INPUT_BYTES, MAX_SUBAGENT_INPUT_FILES } from "./subagent-input";
 import { worktreeHasUncommittedFiles } from "./worktree";
+import { errorMessage } from "./errors";
 
 export const HOST_SUBAGENT_EXTENSION_NAME = "pi-web-subagents";
 const HOST_SUBAGENT_EXTENSION_PATH = `<inline:${HOST_SUBAGENT_EXTENSION_NAME}>`;
@@ -255,6 +256,33 @@ export function subagentNotificationText(run: SubagentRunInfo): string {
   return `${SUBAGENT_NOTIFICATION_PREFIX}This report is from a resumed run of subagent ${run.sessionId}; it supersedes any earlier report from the same subagent.\n\n${text}`;
 }
 
+const DEFAULT_SUBAGENT_TYPE = "general-purpose";
+
+function enabledProfileNames(getProfiles: SubagentProfileProvider): string[] {
+  return getProfiles().filter((profile) => profile.enabled).map((profile) => profile.name);
+}
+
+function availableTypesText(names: readonly string[]): string {
+  return names.length > 0 ? names.join(", ") : "none";
+}
+
+function defaultSubagentType(names: readonly string[]): string | undefined {
+  return names.find((name) => name.toLowerCase() === DEFAULT_SUBAGENT_TYPE);
+}
+
+/**
+ * The type a new subagent starts with. The default is read again here, not taken from the tool
+ * description: Settings can switch general-purpose on or off while the session stays open.
+ */
+function newSubagentProfile(requested: string | undefined, getProfiles: SubagentProfileProvider): string {
+  const named = requested?.trim();
+  if (named) return named;
+  const names = enabledProfileNames(getProfiles);
+  const profile = defaultSubagentType(names);
+  if (!profile) throw new Error(`subagent_type is required: ${DEFAULT_SUBAGENT_TYPE} is not enabled. Available types: ${availableTypesText(names)}.`);
+  return profile;
+}
+
 export function createSubagentExtension(
   runtime: SubagentExtensionRuntime,
   getProfiles: SubagentProfileProvider,
@@ -268,7 +296,7 @@ export function createSubagentExtension(
       const profiles = getProfiles().filter((profile) => profile.enabled);
       const profileNames = profiles.map((profile) => profile.name);
       const availableTypes = profileNames.length > 0 ? profileNames.join(", ") : "none";
-      const defaultProfile = profileNames.find(name => name.toLowerCase() === "general-purpose");
+
       // Custom SYSTEM.md replaces the SDK's default tool guidelines. A structured
       // section survives that replacement without rewriting user-authored rules.
       pi.on("before_agent_start", ({ systemPromptOptions: options }) => {
@@ -288,7 +316,7 @@ export function createSubagentExtension(
         ],
         executionMode: "parallel",
         parameters: Type.Object({
-          subagent_type: Type.Optional(Type.String({ enum: profileNames, description: `Configured agent profile. Available types: ${availableTypes}. ${defaultProfile ? `Default: ${defaultProfile}.` : "Required for a new subagent; omit for resume."}` })),
+          subagent_type: Type.Optional(Type.String({ enum: profileNames, description: `Configured agent profile. Available types: ${availableTypes}. ${defaultSubagentType(profileNames) ? `Default: ${defaultSubagentType(profileNames)}.` : "Required for a new subagent."}` })),
           prompt: Type.String({ description: "The complete task for the subagent." }),
           resume: Type.Optional(Type.String({ description: "Existing session ID to continue with its current profile, model, thinking, and context. Omit new-session options." })),
           input_files: Type.Optional(Type.Array(Type.String(), {
@@ -340,8 +368,6 @@ export function createSubagentExtension(
                 throw new Error(`${creationOptions.join(", ")} only apply to new subagents. Omit them to resume the existing session, or start a new subagent.`);
               }
             }
-            const profile = params.subagent_type ?? defaultProfile;
-            if (!resume && !profile) throw new Error(`Specify subagent_type for a new subagent. Available types: ${availableTypes}.`);
             const execution = resume
               ? await runtime.resume({
                   parentContext: ctx,
@@ -356,7 +382,7 @@ export function createSubagentExtension(
               : await runtime.start({
               parentContext: ctx,
               parentToolCallId: toolCallId,
-              profile: profile!,
+              profile: newSubagentProfile(params.subagent_type, getProfiles),
               task: params.prompt,
               ...(params.input_files ? { inputFiles: params.input_files } : {}),
               description: params.description,
@@ -390,7 +416,7 @@ export function createSubagentExtension(
             };
           } catch (error) {
             return {
-              content: [{ type: "text", text: withSubagentCandidates(error instanceof Error ? error.message : String(error), ctx?.sessionManager) }],
+              content: [{ type: "text", text: withSubagentCandidates(errorMessage(error), ctx?.sessionManager) }],
               details: undefined,
               isError: true,
             };
@@ -458,7 +484,7 @@ export function createSubagentExtension(
             await runtime.steer(params.agent_id, params.message);
             return { content: [{ type: "text", text: `Steering message sent to ${params.agent_id}.` }], details: undefined };
           } catch (error) {
-            return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: undefined, isError: true };
+            return { content: [{ type: "text", text: errorMessage(error) }], details: undefined, isError: true };
           }
         },
       }));
