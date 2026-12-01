@@ -268,7 +268,14 @@ export function createSubagentExtension(
       const profiles = getProfiles().filter((profile) => profile.enabled);
       const profileNames = profiles.map((profile) => profile.name);
       const availableTypes = profileNames.length > 0 ? profileNames.join(", ") : "none";
-      pi.registerTool(defineTool({
+      const defaultProfile = profileNames.find(name => name.toLowerCase() === "general-purpose");
+      // Custom SYSTEM.md replaces the SDK's default tool guidelines. A structured
+      // section survives that replacement without rewriting user-authored rules.
+      pi.on("before_agent_start", ({ systemPromptOptions: options }) => {
+        const active = options.selectedTools?.includes("Agent") && !options.hiddenTools?.includes("Agent");
+        options.sections.subagent_availability = `Callable Agent profiles in this session: ${active ? availableTypes : "none"}. When asked which subagents you have, list only these profiles. Role names in instructions, examples, conversation history, and routes to other workspaces do not grant access.`;
+      });
+      if (profiles.length) pi.registerTool(defineTool({
         name: "Agent",
         label: "Agent",
         description: `Delegate a focused task to a configured subagent. Each subagent runs as a full, inspectable Pi session. Use background mode for independent work and foreground mode when the result is needed immediately. Foreground completion waits default to 30 minutes; set wait_timeout (seconds) for longer tasks. If the wait budget is exhausted, the child keeps running and reports its completion automatically.\n\nAvailable agent types:\n${agentTypeDescription(profiles)}`,
@@ -281,7 +288,7 @@ export function createSubagentExtension(
         ],
         executionMode: "parallel",
         parameters: Type.Object({
-          subagent_type: Type.Optional(Type.String({ description: `Configured agent profile. Available types: ${availableTypes}. Default: general-purpose.` })),
+          subagent_type: Type.Optional(Type.String({ enum: profileNames, description: `Configured agent profile. Available types: ${availableTypes}. ${defaultProfile ? `Default: ${defaultProfile}.` : "Required for a new subagent; omit for resume."}` })),
           prompt: Type.String({ description: "The complete task for the subagent." }),
           resume: Type.Optional(Type.String({ description: "Existing session ID to continue with its current profile, model, thinking, and context. Omit new-session options." })),
           input_files: Type.Optional(Type.Array(Type.String(), {
@@ -333,6 +340,8 @@ export function createSubagentExtension(
                 throw new Error(`${creationOptions.join(", ")} only apply to new subagents. Omit them to resume the existing session, or start a new subagent.`);
               }
             }
+            const profile = params.subagent_type ?? defaultProfile;
+            if (!resume && !profile) throw new Error(`Specify subagent_type for a new subagent. Available types: ${availableTypes}.`);
             const execution = resume
               ? await runtime.resume({
                   parentContext: ctx,
@@ -347,7 +356,7 @@ export function createSubagentExtension(
               : await runtime.start({
               parentContext: ctx,
               parentToolCallId: toolCallId,
-              profile: params.subagent_type ?? "general-purpose",
+              profile: profile!,
               task: params.prompt,
               ...(params.input_files ? { inputFiles: params.input_files } : {}),
               description: params.description,
@@ -460,7 +469,9 @@ export function createSubagentExtension(
 /** Keep Pi Web's integrated implementation when the legacy package is loaded. */
 export function preferPiWebSubagentExtension(base: LoadExtensionsResult): LoadExtensionsResult {
   const host = base.extensions.find((extension) => extension.path === HOST_SUBAGENT_EXTENSION_PATH);
-  if (!host?.tools.has("Agent")) return base;
+  // With no enabled profiles the host still owns the control tools, but
+  // deliberately omits Agent. A legacy dispatcher must not fill that gap.
+  if (!host || ![...SUBAGENT_TOOL_NAMES].some(name => host.tools.has(name))) return base;
   const legacyPaths = new Set(base.extensions
     .filter((extension) => extension.path !== HOST_SUBAGENT_EXTENSION_PATH)
     .filter((extension) => {

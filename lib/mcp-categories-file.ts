@@ -2,6 +2,8 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
+import { seedDisplayCategories } from './plugin-display-file';
+import { seedPluginGroupBucket } from "./plugin-group-model";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { serializeByKey } from "./key-serializer";
 import {
@@ -16,8 +18,9 @@ export class McpCategoriesFileError extends Error {
   }
 }
 
-export function getMcpCategoriesPath(): string {
-  return join(getAgentDir(), "pi-web", "mcp-categories.json");
+export type CategoryDomain = "mcp" | "plugins" | "plugin-groups";
+export function getMcpCategoriesPath(domain: CategoryDomain = "mcp"): string {
+  return join(getAgentDir(), "pi-web", `${domain}-categories.json`);
 }
 
 function readAt(path: string): McpCategoriesResponse {
@@ -57,17 +60,17 @@ function readAt(path: string): McpCategoriesResponse {
 }
 
 /** No cache: a restarted process or independent client sees the same file. GET never creates it. */
-export function readMcpCategories(): McpCategoriesResponse {
-  return readAt(getMcpCategoriesPath());
+export function readMcpCategories(domain: CategoryDomain = "mcp"): McpCategoriesResponse {
+  return readAt(getMcpCategoriesPath(domain));
 }
 
 /** Lock + fresh read + incremental change + atomic replace. Import is conditional inside the same lock. */
-export async function updateMcpCategoriesFile(input: unknown): Promise<McpCategoriesResponse> {
+export async function updateMcpCategoriesFile(input: unknown, domain: CategoryDomain = "mcp", mergeDisplaySeeds = false): Promise<McpCategoriesResponse> {
   const request = parseMcpCategoriesRequest(input);
   if (!request) throw new McpCategoriesFileError("invalid-request");
-  const configured = getMcpCategoriesPath();
+  const configured = getMcpCategoriesPath(domain);
   mkdirSync(dirname(configured), { recursive: true, mode: 0o700 });
-  const path = join(realpathSync(dirname(configured)), "mcp-categories.json");
+  const path = join(realpathSync(dirname(configured)), `${domain}-categories.json`);
   return serializeByKey(Symbol.for("pi-web:mcp-categories-write-queue"), path, async () => {
     let compromised = false;
     let release: () => Promise<void>;
@@ -91,7 +94,15 @@ export async function updateMcpCategoriesFile(input: unknown): Promise<McpCatego
       if ("action" in request && (current.exists || !hasMcpCategoryData(request.preferences))) {
         return { ...current, imported: false };
       }
-      const preferences = "action" in request ? request.preferences : updateMcpCategories(current.preferences, request.operation);
+      let base = current.preferences;
+      if (domain === "plugin-groups" && !("action" in request) && !Object.hasOwn(base.buckets, request.operation.bucketKey)) {
+        const key = request.operation.bucketKey;
+        base = { ...base, buckets: { ...base.buckets, [key]: seedDisplayCategories(seedPluginGroupBucket(readMcpCategories("plugins").preferences, key)) } };
+      }
+      const preferences = mergeDisplaySeeds && domain === 'plugin-groups'
+        ? { ...base, buckets: Object.fromEntries(Object.entries(base.buckets).map(([key, bucket]) => [key, seedDisplayCategories(structuredClone(bucket))])) }
+        : "action" in request ? request.preferences : updateMcpCategories(base, request.operation);
+      if (domain === 'plugin-groups' && !validateMcpCategories(preferences)) throw new McpCategoriesFileError('invalid-request');
       const text = JSON.stringify(preferences, null, 2) + "\n";
       if (Buffer.byteLength(text) > MCP_CATEGORIES_MAX_BYTES) throw new McpCategoriesFileError("too-large");
       if (compromised) throw new McpCategoriesFileError("locked");

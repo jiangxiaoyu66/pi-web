@@ -17,9 +17,10 @@ export async function POST(req: Request) {
     if (refused) return refused;
 
     const source = typeof body.source === "string" ? body.source : undefined;
-    const scope = body.scope === "global" || body.scope === "project"
-      ? body.scope as PluginScope
-      : undefined;
+    if (body.scope === "project") {
+      return NextResponse.json({ error: "Project plugins are read-only" }, { status: 403 });
+    }
+    const scope: PluginScope | undefined = body.scope === "global" ? "global" : undefined;
     if ((source && !scope) || (!source && scope)) {
       return NextResponse.json({ error: "source and scope must be provided together" }, { status: 400 });
     }

@@ -80,10 +80,10 @@ test("the worktree button needs a worktree list: a non-git folder or a subdirect
   assert.match(html, /title="\/work\/app\/sub"[^>]*>[\s\S]*?<span class="project-picker-name"><span class="project-picker-leaf">sub<\/span><\/span>/);
   assert.doesNotMatch(html, /Worktree:|project-picker-divider|is-inactive/);
   assert.equal((html.match(/aria-haspopup="menu"/g) ?? []).length, 1);
-  // A detached checkout shows its path, cut at its left as a branch is.
-  assert.match(
-    render({ context: { ...context, worktrees: [{ path: "/work/app", branch: null, isMain: true }], currentWorktreePath: "/work/app" } }),
-    /title="Worktree: \/work\/app"[^>]*>[\s\S]*?picker-path"><span>\/work\/app<\/span>/,
+  // Worktrees now live in the project menu, not a second inline button.
+  assert.doesNotMatch(
+    render({ context: { ...context, worktrees: [{ path: "/work/app", branch: null, isMain: true }, { path: "/work/feature", branch: "feature", isMain: false }], currentWorktreePath: "/work/app" } }),
+    /title="Worktree:|project-picker-divider/,
   );
 });
 

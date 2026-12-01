@@ -35,7 +35,7 @@ import {
 /** Which file to write: the global `mcp.json`, or a project's `.pi/mcp.json` under the link rule. */
 export type McpConfigFileTarget =
   | { scope: "global"; agentDir: string }
-  | { scope: "project"; cwd: string; allowedRoots: Set<string> };
+  | { scope: "project"; cwd: string; allowedRoots: Set<string>; projectOnlyAgentDir?: string };
 
 /** The SDK's server patch: `enabled: true` and `exposure: "codemode"` remove their key, except in a project override. */
 export interface McpServerConfigPatch {
@@ -283,7 +283,14 @@ function resolveProjectTarget(cwd: string, allowedRoots: Set<string>): ResolvedT
 }
 
 function resolveTarget(target: McpConfigFileTarget): ResolvedTarget {
-  return target.scope === "global" ? resolveGlobalTarget(target.agentDir) : resolveProjectTarget(target.cwd, target.allowedRoots);
+  if (target.scope === "global") return resolveGlobalTarget(target.agentDir);
+  if (!target.projectOnlyAgentDir) return resolveProjectTarget(target.cwd, target.allowedRoots);
+  const resolved = resolveProjectTarget(target.cwd, new Set([target.cwd]));
+  if (resolved.realPath !== join(realpathSync(target.cwd), '.pi', 'mcp.json') ||
+      resolved.realPath === resolveGlobalTarget(target.projectOnlyAgentDir).realPath) {
+    throw new McpConfigWriteError('link-outside', resolved.path, '项目配置不能指向其他位置或全局配置');
+  }
+  return resolved;
 }
 
 // ---------------------------------------------------------------------------
@@ -360,6 +367,9 @@ export function editMcpConfigFile<T>(
       throw error;
     }
     try {
+      if (target.scope === 'project' && target.projectOnlyAgentDir && resolveTarget(target).realPath !== resolved.realPath) {
+        throw new McpConfigWriteError('link-outside', resolved.path, '项目配置路径已更改');
+      }
       const read = readResolvedConfigFile(resolved.realPath, resolved.maxBytes);
       let text: string | undefined;
       let existingMode: number | undefined;
@@ -413,7 +423,9 @@ export async function setMcpServersEnabled<R extends string = never>(
       if (!isRecord(entry)) return { name, outcome: "not-an-object" };
       const reason = refuse?.(name, entry);
       if (reason !== undefined) return { name, outcome: "refused", reason };
-      const entryChanged = patchMcpServerEntry(entry, { enabled });
+      // A project entry is opt-in; unlike the global default, true must stay explicit.
+      const entryChanged = target.scope === "project" ? entry.enabled !== enabled : patchMcpServerEntry(entry, { enabled });
+      if (target.scope === "project" && entryChanged) defineEntry(entry, "enabled", enabled);
       changed ||= entryChanged;
       return { name, outcome: entryChanged ? "changed" : "unchanged" };
     });
@@ -452,11 +464,12 @@ export async function setMcpServerExposure(
 export async function setMcpServerEnabledInProject(
   target: Extract<McpConfigFileTarget, { scope: "project" }>,
   name: string,
-  enabled: boolean,
+  enabled: boolean | null,
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
   return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, path }) => {
     const existing = ownServerEntry(servers, name);
     if (existing === undefined) {
+      if (enabled === null) return { changed: false, value: { name, outcome: 'unchanged' } };
       const entry: Record<string, unknown> = {};
       patchMcpServerEntry(entry, { enabled });
       insertMcpServerEntry(document, name, entry);
@@ -465,6 +478,12 @@ export async function setMcpServerEnabledInProject(
     if (!isRecord(existing)) return { changed: false, value: { name, outcome: "not-an-object" } };
     if (!isMcpOverrideEntry(existing)) {
       throw new McpConfigWriteError("name-taken", path, `${path} already defines MCP server "${name}"`, name);
+    }
+    if (enabled === null) {
+      const changed = Object.hasOwn(existing, 'enabled');
+      delete existing.enabled;
+      if (changed && servers && !Object.keys(existing).length) delete servers[name];
+      return { changed, value: { name, outcome: changed ? 'changed' : 'unchanged' } };
     }
     const changed = patchMcpServerEntry(existing, { enabled });
     return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };

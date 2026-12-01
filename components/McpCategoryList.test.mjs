@@ -39,7 +39,8 @@ function fixture(client) {
   return {
     render(props = {}) {
       stateIndex = 0;
-      return exports.McpCategoryList({ scope: "global", servers: [], selected: null, renderServer: () => null, ...props });
+      const wrapper = exports.McpCategoryList({ scope: "global", servers: [], selected: null, renderServer: () => null, ...props });
+      return exports.CategoryList(wrapper.props);
     },
   };
 }
@@ -48,6 +49,16 @@ function nodes(tree) {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   return [tree, ...nodes(tree.props?.children)];
 }
+test("shared list keeps missing packages outside groups without move actions", () => {
+  const preferences = { version: 1, buckets: {} };
+  const client = { getSnapshot: () => ({ preferences, ready: true, loading: false, saving: false, error: null }) };
+  const tree = fixture(client).render({ servers: [{ name: "installed", installed: true }, { name: "missing", installed: false }],
+    isGroupable: server => server.installed, renderServer: server => server.name });
+  const moves = nodes(tree).filter(node => node.props?.["data-mcp-category-move"]);
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].props["data-mcp-category-move"], encodeURIComponent(JSON.stringify("installed")));
+  assert.ok(renderToStaticMarkup(tree).includes("missing"));
+});
 const button = (tree, label) => nodes(tree).find(node => node.type === "button" && (
   node.props.children === label || (label === "mcp.categories.create" && node.props.className === "mcp-category-add")
 ));

@@ -1,0 +1,368 @@
+/* Restrained, native-feeling design tokens aligned with SettingsUi. */
+.tree, .badge, .legend, .filterBar, .segmented, .menuRoot {
+  --cap-color-project: var(--accent, #2563eb);
+  --cap-color-forced: var(--accent, #2563eb);
+  --cap-color-blocked: #b45309;
+  --cap-color-tuned: var(--accent, #2563eb);
+  --cap-surface: var(--bg-panel, var(--bg, #fff));
+  --cap-ink: var(--text, #172033);
+  --cap-muted: var(--text-muted, #667085);
+  --cap-border: var(--border, #d0d5dd);
+  --cap-sticky-row-h: 30px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--cap-ink);
+}
+.project-only { --cap-tone: var(--cap-color-project); }
+.forced-on { --cap-tone: var(--cap-color-forced); }
+.blocked { --cap-tone: var(--cap-color-blocked); }
+.role-tuned, .role-forked { --cap-tone: var(--cap-color-tuned); }
+.inherited { --cap-tone: transparent; }
+
+/* Subtle borderless pill — clean signal without rainbow visual noise. */
+.badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border: 0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: color-mix(in srgb, var(--cap-tone) 82%, var(--cap-ink));
+  background: color-mix(in srgb, var(--cap-tone) 10%, transparent);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--cap-muted); }
+.legendDot { color: color-mix(in srgb, var(--cap-tone) 80%, var(--cap-ink)); }
+
+/* Compact search + Apple/macOS segmented filter bar. */
+.filterBar { display: grid; gap: 6px; }
+.filterBar input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--cap-border);
+  border-radius: 6px;
+  background: var(--bg, #fff);
+  color: var(--cap-ink);
+  font: inherit;
+  font-size: 12px;
+}
+.filterBar input:focus { border-color: var(--accent, #2563eb); outline: none; }
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cap-ink) 5%, transparent);
+  min-width: 0;
+}
+.filters button, .segmented button, .menuTrigger, .menu button, .groupTitle, .rowSelect, .quickAction {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+.filters button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cap-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.filters button[aria-pressed="true"] {
+  background: var(--bg, #fff);
+  color: var(--cap-ink);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
+}
+.filterCount { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.highlightCount {
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact natural-width tri-state segmented control in detail pane. */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--cap-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cap-ink) 4%, var(--cap-surface));
+}
+.segmented button {
+  flex: 0 1 auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cap-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.segmented button:hover:not(:disabled) { color: var(--cap-ink); }
+.segmented button[aria-checked="true"] {
+  background: var(--bg, #fff);
+  color: var(--cap-ink);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+.segmented button[aria-checked="true"].forced-on {
+  color: var(--accent, #2563eb);
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 30%, transparent);
+}
+.segmented button[aria-checked="true"].blocked {
+  color: var(--cap-color-blocked);
+  border-color: color-mix(in srgb, var(--cap-color-blocked) 30%, transparent);
+}
+.inheritedLabel { display: inline-block; color: var(--cap-muted); font-size: 11px; font-weight: 400; }
+
+/* Group action trigger & popover menu: hidden until hover/focus so sidebar stays calm. */
+.menuRoot { position: relative; flex-shrink: 0; }
+.menuTrigger {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cap-muted);
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.groupHeading:hover .menuTrigger, .groupHeading:focus-within .menuTrigger, .menuTrigger[aria-expanded="true"] { opacity: 1; }
+.menu {
+  position: absolute;
+  z-index: 50;
+  inset-inline-end: 0;
+  top: calc(100% + 2px);
+  box-sizing: border-box;
+  width: min(210px, calc(100vw - 32px));
+  padding: 4px;
+  border: 1px solid var(--cap-border);
+  border-radius: 8px;
+  background: var(--bg, #fff);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+.menu button { display: block; width: 100%; min-height: 30px; padding: 5px 9px; text-align: start; border-radius: 5px; background: transparent; font-size: 12px; }
+.reason { margin: 4px 9px 6px; font-size: 11px; color: var(--cap-muted); overflow-wrap: anywhere; }
+
+/* Bidirectional top + bottom sticky accordion headers with clear container-vs-leaf distinction. */
+.tree { position: relative; }
+.groupHeading {
+  position: sticky;
+  top: calc(var(--cap-sticky-top, 0) * var(--cap-sticky-row-h));
+  bottom: calc(var(--cap-sticky-bottom, 0) * var(--cap-sticky-row-h));
+  z-index: var(--cap-sticky-z, 10);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: var(--cap-sticky-row-h);
+  padding-inline: calc(4px + var(--cap-indent, 0px)) 4px;
+  background: var(--cap-surface);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--cap-border) 28%, transparent);
+}
+.groupHeading:has(.menuTrigger[aria-expanded="true"]) { z-index: 80; }
+/* Top-level scope sections get a soft tonal band so they read unmistakably as section headers. */
+.groupHeading[data-depth="0"] {
+  background: color-mix(in srgb, var(--cap-ink) 4.5%, var(--cap-surface));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cap-border) 50%, transparent),
+              inset 0 -1px 0 color-mix(in srgb, var(--cap-border) 55%, transparent);
+}
+.groupHeading[data-depth="0"]:first-child {
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--cap-border) 55%, transparent);
+}
+.groupTitle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 4px;
+  background: transparent;
+  text-align: start;
+  color: color-mix(in srgb, var(--cap-ink) 72%, var(--cap-muted));
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 5px;
+}
+.groupHeading[data-depth="0"] .groupTitle {
+  color: color-mix(in srgb, var(--cap-ink) 85%, var(--cap-muted));
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.groupIcon {
+  flex-shrink: 0;
+  color: var(--cap-muted);
+  opacity: 0.85;
+}
+.chevron { display: grid; place-items: center; align-self: stretch; width: 18px; flex-shrink: 0; font-size: 13px; color: var(--cap-muted); }
+.count, .skillCounts { flex-shrink: 0; color: var(--text-dim, var(--cap-muted)); font-size: 10.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.skillCounts { display: inline-flex; gap: 6px; white-space: nowrap; }
+.packagePath { display: none; }
+@media (max-width: 640px) {
+  .packagePath { display: block; flex: none; font-size: 11px; }
+  .packagePath summary { display: grid; place-items: center; padding-inline: 5px; cursor: pointer; color: var(--cap-muted); }
+  .packagePath code { display: block; position: absolute; inset-inline: 4px; top: 100%; padding: 8px; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+  .tree[data-skill-sidebar] .groupHeading:has(.packagePath[open]) { z-index: 100; }
+  .skillCounts { flex-direction: column; gap: 0; line-height: 1.2; }
+  /* Flat skill headings must scroll in source order: a pinned child has no parent boundary. */
+  .tree[data-skill-sidebar] .groupHeading { position: relative; top: auto; bottom: auto; }
+}
+.tree[data-skill-sidebar] .groupHeading { position: relative; inset-block: auto; z-index: auto; height: auto; min-height: var(--cap-sticky-row-h); }
+.tree[data-skill-sidebar] .count { margin-inline-start: auto; }
+.sourcePath { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cap-muted); font-weight: normal; }
+.groupBody { padding-block: 1px; }
+
+/* Agents settings uses bounded nested groups in normal flow, not accordion slots. */
+.naturalGroup { min-width: 0; max-width: 100%; }
+.groupHeading.naturalHeading {
+  position: static;
+  inset: auto;
+  z-index: auto;
+}
+
+/* Clean, compact leaf rows with subtle tree guide line so items clearly sit INSIDE folders. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 6px;
+  background: transparent;
+  margin-block: 1px;
+  transition: background-color 100ms ease;
+}
+/* Subtle vertical tree guide line aligned under parent folder chevron. */
+.row::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--cap-indent, 12px) - 3px);
+  width: 1px;
+  background: color-mix(in srgb, var(--cap-border) 55%, transparent);
+  pointer-events: none;
+}
+.row::before {
+  content: '';
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--cap-tone);
+}
+.row.inherited::before { display: none; }
+.row:hover { background: var(--bg-hover, rgb(0 0 0 / 4%)); }
+.row.selected {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.row.selected .name { font-weight: 600; }
+
+/* Skills and natural agent groups share absolute depth indentation and arrow space. */
+.tree[data-skill-sidebar] .rowSelect,
+.tree[data-natural-groups] .rowSelect {
+  padding-inline-start: calc(32px + var(--cap-indent, 0px));
+}
+.rowSelect {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 7px;
+  min-height: 29px;
+  padding: 4px 6px 4px calc(8px + var(--cap-indent, 0px));
+  border-radius: 6px;
+  background: transparent;
+  text-align: start;
+  color: var(--cap-ink);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mutedName { color: var(--cap-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--cap-muted) 50%, transparent); }
+.manual { flex-shrink: 0; color: var(--text-dim, var(--cap-muted)); font-size: 10px; opacity: 0.85; }
+.statusDot { box-sizing: border-box; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--cap-muted); background: transparent; }
+.activeDot { background: var(--cap-color-forced); border-color: var(--cap-color-forced); }
+.blockedDot { background: transparent; border: 1.5px solid var(--cap-color-blocked); }
+
+/* Geometry, state colors and focus come from SettingsUi's shared config-switch. */
+.enableSwitch {
+  display: inline-block;
+  justify-self: start;
+  margin-inline-end: 4px;
+}
+
+.quickAction {
+  flex-shrink: 0;
+  height: 22px;
+  margin-inline-end: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cap-muted);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 100ms ease, background-color 100ms ease;
+}
+.row:hover .quickAction, .row:focus-within .quickAction { opacity: 1; }
+.menuTrigger:hover, .menu button:not(:disabled):hover, .groupTitle:hover, .quickAction:hover {
+  background: var(--bg-hover, rgb(0 0 0 / 5%));
+  color: var(--cap-ink);
+}
+.tree button:focus-visible, .menuRoot button:focus-visible, .segmented button:focus-visible, .filterBar button:focus-visible, .filterBar input:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: -2px;
+}
+.tree button:disabled, .menuRoot button:disabled, .segmented button:disabled { opacity: .45; cursor: not-allowed; }
+.tree button.groupTitle:disabled { opacity: 1; cursor: default; background: transparent; }
+.empty { padding: 20px 12px; color: var(--text-muted, #667085); font-size: 12px; text-align: center; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-color-scheme: dark) {
+  .tree, .badge, .legend, .segmented { --cap-color-blocked: #f59e0b; }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .tree, .badge, .legend, .filterBar, .segmented, .menuRoot { --cap-sticky-row-h: 44px; }
+  .quickAction, .menuTrigger { opacity: 1; }
+  .quickAction { height: 34px; }
+  .enableSwitch::after { inset: -13px -5px; }
+  .chevron { width: 26px; }
+  .segmented button, .menuTrigger, .menu button, .filters button, .rowSelect, .groupTitle { min-height: 44px; }
+  .menuTrigger { width: 38px; height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) { .quickAction, .filters button, .segmented button, .row { transition: none; } }
+@media (prefers-contrast: more) { .badge { outline: 1px solid var(--cap-tone); } .row::before { inset-block: 2px; width: 3px; } }
+@media (forced-colors: active) {
+  .badge { border: 1px solid CanvasText; color: CanvasText; }
+  .row::before { background: Highlight; }
+  .statusDot { forced-color-adjust: none; background: GrayText; }
+  .activeDot { background: Highlight; }
+  .blockedDot { background: Canvas; border-color: GrayText; }
+  .segmented button[aria-checked="true"], .filters button[aria-pressed="true"], .row.selected { outline: 2px solid Highlight; }
+}

@@ -1,14 +1,16 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getAgentDir, type LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 import { dump as stringifyYaml } from "js-yaml";
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, unlinkSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { parseFrontmatter } from "./frontmatter";
 import { parseNpmSource } from "./npm-source";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { isExistingPathWithinRoots } from "./path-security";
 import { getProjectTrustStatus } from "./project-trust";
-import { disabledBuiltInSubagents } from "./subagent-settings";
+import { applyRoleFields, readRoleFields } from './project-role-fields';
+import { readProjectOverrides } from "./miro-project-overrides";
+import { disabledBuiltInSubagents, inheritedBuiltIns } from "./subagent-settings";
 import { PRESET_READ_ONLY } from "./tool-presets";
 import type { SessionEntry, SubagentSessionStatus } from "./types";
 
@@ -24,11 +26,13 @@ export type SubagentScope = "builtin" | "global" | "workspace" | "project";
 export type SubagentWritableScope = Extract<SubagentScope, "global" | "project">;
 
 export interface SubagentProfile {
+  inheritInProjects?: boolean;
   name: string;
   displayName: string;
   description: string;
   systemPrompt: string;
   tools: string[];
+  disallowedTools?: string[];
   extensionTools?: string[];
   /** Raw `ext:` deny selectors, resolved against the loaded extensions at spawn time. */
   disallowedExtensionTools?: string[];
@@ -42,6 +46,8 @@ export interface SubagentProfile {
   codemode?: SubagentCodemode;
   /** Whether its children connect the servers in `mcp.json`. Omitted profiles do not. */
   mcp?: SubagentMcp;
+  /** Omitted = all project-enabled servers; [] = none. */
+  mcpServers?: string[];
   model?: string;
   thinking?: ThinkingLevel;
   maxTurns?: number;
@@ -81,6 +87,7 @@ export interface SubagentResourceSnapshot {
   loadExtensions: boolean;
   codemode?: true;
   mcp?: true;
+  mcpServers?: string[];
   /** Extensions load without `ext:` selectors: every tool they register is admitted (#883). */
   allExtensionTools?: true;
   exactSystemPrompt?: string;
@@ -95,6 +102,7 @@ export interface SubagentSessionResources {
   loadExtensions: boolean;
   codemode?: true;
   mcp?: true;
+  mcpServers?: string[];
   allExtensionTools?: true;
   exactSystemPrompt?: string;
 }
@@ -160,6 +168,7 @@ const MANAGED_FRONTMATTER_KEYS = new Set([
   "load_extensions",
   "codemode",
   "mcp",
+  "mcp_servers",
   "enabled",
   "inherit_context",
   "run_in_background",
@@ -364,7 +373,7 @@ function composeToolsField(tools: string[], storedTools: unknown): string {
 /**
  * Keep the alias in step with the boolean the UI owns. A boolean (or a "none" /
  * "all" spelling) is ours to rewrite; a whitelist such as `extensions:
- * pi-advisor-flow` expresses scoping the UI cannot show, so it stays as authored.
+ * pi-advisor-flow` stays as authored unless the caller explicitly edits the list.
  */
 function syncFlagAlias(
   frontmatter: Record<string, unknown>,
@@ -388,6 +397,7 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
     const tools = parseTools(data?.tools, DEFAULT_TOOLS);
     const codemode = parseCodemode(data?.codemode);
     const skills = profileNameList(data?.skills);
+    const mcpServers = profileNameList(data?.mcp_servers);
     const extensions = profileExtensions(data?.extensions);
     const disallowedTools = new Set(parseTools(data?.disallowed_tools, []));
     // The deny list is also handed to the runtime, which resolves both sides against the
@@ -411,6 +421,7 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
       displayName: stringValue(data?.display_name) ?? name,
       description: stringValue(data?.description) ?? name,
       systemPrompt: rest.trim(),
+      ...(disallowedTools.size ? { disallowedTools: [...disallowedTools] } : {}),
       tools: tools.filter((tool) => !disallowedTools.has(tool)),
       ...(extensionSelectors.length > 0 ? { extensionTools } : {}),
       ...(disallowedExtensionTools.length > 0 ? { disallowedExtensionTools } : {}),
@@ -420,6 +431,7 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
       loadExtensions: profileResourceSwitch(data?.load_extensions ?? data?.extensions, extensionSelectors.length > 0),
       codemode,
       mcp: parseMcp(data?.mcp),
+      ...(mcpServers !== undefined ? { mcpServers } : {}),
       ...(stringValue(data?.model) ? { model: stringValue(data?.model) } : {}),
       ...(thinkingValue && THINKING_LEVELS.has(thinkingValue) ? { thinking: thinkingValue } : {}),
       ...(maxTurnsValue && maxTurnsValue > 0 ? { maxTurns: maxTurnsValue } : {}),
@@ -429,12 +441,28 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
       ...(stringValue(data?.color) ? { color: stringValue(data?.color) } : {}),
       ...(data?.isolation === "worktree" || data?.isolation === "off" ? { isolation: data.isolation } : {}),
       ...(typeof data?.persist_session === "boolean" ? { persistSession: data.persist_session } : {}),
-      enabled: booleanValue(data?.enabled, true),
+      enabled: booleanValue(data?.enabled, scope !== "project"),
       scope,
       filePath,
     };
   } catch {
     return null;
+  }
+}
+
+// Check every existing component, not just the final file. Do not canonicalize
+// an attacker-controlled link into an apparently valid destination.
+function assertProfilePathWithoutLinks(target: string, boundary: string): void {
+  let current = resolve(target);
+  while (true) {
+    try {
+      if (lstatSync(current).isSymbolicLink()) throw new Error("Agent profile path contains a symbolic link");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const parent = dirname(current);
+    if (current === resolve(boundary) || parent === current) break;
+    current = parent;
   }
 }
 
@@ -445,10 +473,49 @@ function isProjectProfilePathAllowed(cwd: string, target: string): boolean {
 function readProfileDirectory(dir: string, scope: SubagentScope, cwd: string): SubagentProfile[] {
   if (!existsSync(dir)) return [];
   if (scope !== "global" && !isProjectProfilePathAllowed(cwd, dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => parseProfileFile(join(dir, entry.name), scope))
-    .filter((profile): profile is SubagentProfile => profile !== null);
+  // Never follow symlinks, including a linked agents root. Limits fail closed:
+  // a partial scan must not make a save create a second copy of an unseen profile.
+  assertProfilePathWithoutLinks(dir, scope === "global" ? getAgentDir() : cwd);
+  const files: string[] = [];
+  let entries = 0;
+  let bytes = 0;
+  function visit(folder: string, depth: number): void {
+    if (depth > 16) throw new Error("Agent profile scan depth limit exceeded");
+    const directory = opendirSync(folder);
+    try {
+      let entry;
+      while ((entry = directory.readSync()) !== null) {
+        if (++entries > 10000) throw new Error("Agent profile scan entry limit exceeded");
+        const path = join(folder, entry.name);
+        const stat = lstatSync(path);
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isDirectory()) visit(path, depth + 1);
+        else if (stat.isFile() && entry.name.endsWith(".md")) {
+          bytes += stat.size;
+          if (stat.size > 1024 * 1024 || bytes > 16 * 1024 * 1024) {
+            throw new Error("Agent profile scan byte limit exceeded");
+          }
+          files.push(path);
+        }
+      }
+    } finally {
+      directory.closeSync();
+    }
+  }
+  visit(dir, 0);
+  // Root files first, then code-unit lexical relative path. First valid name wins.
+  files.sort((a, b) => {
+    const ar = a.slice(dir.length + 1), br = b.slice(dir.length + 1);
+    return Number(ar.includes("/")) - Number(br.includes("/")) || (ar < br ? -1 : ar > br ? 1 : 0);
+  });
+  const names = new Set<string>();
+  return files.flatMap((file) => {
+    const profile = parseProfileFile(file, scope);
+    const key = profile?.name.toLowerCase();
+    if (!profile || !key || names.has(key)) return [];
+    names.add(key);
+    return [profile];
+  });
 }
 
 function profileDirectories(cwd: string): Array<[string, Exclude<SubagentScope, "builtin">]> {
@@ -467,9 +534,11 @@ function profileDirectories(cwd: string): Array<[string, Exclude<SubagentScope, 
  */
 function builtInProfiles(): SubagentProfile[] {
   const disabled = disabledBuiltInSubagents();
+  const inherited = inheritedBuiltIns();
   return BUILTIN_PROFILES.map((profile) => ({
     ...profile,
     tools: [...profile.tools],
+    inheritInProjects: inherited.has(profile.name.toLowerCase()),
     enabled: !disabled.has(profile.name.toLowerCase()),
   }));
 }
@@ -487,14 +556,24 @@ export function listSubagentProfiles(cwd: string): SubagentProfile[] {
   // A project or workspace profile is the project's own system prompt and tool
   // grant for a child, so it loads only in a trusted folder, as pi loads
   // `.pi/SYSTEM.md`, skills and prompts.
-  const projectTrusted = getProjectTrustStatus(cwd, getAgentDir()).trusted;
+  const trust = getProjectTrustStatus(cwd, getAgentDir());
+  const projectTrusted = trust.trusted;
   // A same-name file replaces the built-in outright, its own `enabled` included.
   const byName = new Map(builtInProfiles().map((profile) => [profile.name.toLowerCase(), profile]));
   for (const [dir, scope] of profileDirectories(cwd)) {
     if (scope !== "global" && !projectTrusted) continue;
     for (const profile of readProfileDirectory(dir, scope, cwd)) byName.set(profile.name.toLowerCase(), profile);
   }
-  return [...byName.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  if (trust.decision === true) {
+    for (const [name, profile] of byName) {
+      if (profile.scope !== 'project' && name.length <= 180) byName.set(name, applyRoleFields(profile, readRoleFields(cwd, name)));
+    }
+  }
+  const flags = new Map(trust.decision === true
+    ? Object.entries(readProjectOverrides(cwd).agents).map(([name, enabled]) => [name.toLowerCase(), enabled] as const)
+    : []);
+  return [...byName.values()].map(profile => ({ ...profile, enabled: trust.decision === true &&
+    (flags.get(profile.name.toLowerCase()) ?? ((profile.scope === "project" || (profile.scope === "builtin" && profile.inheritInProjects === true)) && profile.enabled)) })).sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 export function resolveSubagentProfile(cwd: string, name: string): SubagentProfile | undefined {
@@ -517,7 +596,10 @@ function writableProfileDirectory(cwd: string, scope: SubagentWritableScope): st
 
 function assertWritableProfileDirectory(cwd: string, scope: SubagentWritableScope): string {
   const dir = writableProfileDirectory(cwd, scope);
-  if (scope === "global") return dir;
+  if (scope === "global") {
+    assertProfilePathWithoutLinks(dir, getAgentDir());
+    return dir;
+  }
 
   let existingAncestor = dir;
   while (!existsSync(existingAncestor)) {
@@ -528,13 +610,22 @@ function assertWritableProfileDirectory(cwd: string, scope: SubagentWritableScop
   if (!isProjectProfilePathAllowed(cwd, existingAncestor)) {
     throw new Error("Agent profile directory is outside the project root");
   }
+  assertProfilePathWithoutLinks(dir, cwd);
   return dir;
 }
+
+export type SubagentProfileWrite = Omit<SubagentProfile, "scope" | "filePath" | "skills" | "extensions" | "mcpServers"> & {
+  skills?: string[] | null;
+  extensions?: string[] | null;
+  mcpServers?: string[] | null;
+};
 
 export function saveSubagentProfile(
   cwd: string,
   scope: SubagentWritableScope,
-  profile: Omit<SubagentProfile, "scope" | "filePath">,
+  profile: SubagentProfileWrite,
+  customizeInherited = false,
+  projectActivation?: boolean,
 ): SubagentProfile {
   const name = assertProfileName(profile.name);
   const tools = [...new Set(profile.tools.filter((tool) => BUILTIN_TOOLS.has(tool)))];
@@ -562,8 +653,16 @@ export function saveSubagentProfile(
   if (scope === "project" && !isProjectProfilePathAllowed(cwd, dir)) {
     throw new Error("Agent profile directory is outside the project root");
   }
-  const filePath = join(dir, `${name}.md`);
-  const stored = readStoredFrontmatter(filePath);
+  const filePath = writableProfilePath(cwd, scope, name, dir);
+  // Seed a new same-name override from the trusted winner, never a client-supplied path.
+  // Some policies (e.g. deny selectors) exist only in authored frontmatter.
+  const inherited = customizeInherited && scope === 'project' && !existsSync(filePath)
+    ? listSubagentProfiles(cwd).find(p => p.scope !== 'project' && p.name === name) : undefined;
+  const existing = existsSync(filePath);
+  const stored = readStoredFrontmatter(inherited?.filePath ?? filePath);
+  const enabled = scope === "project"
+    ? existing && (projectActivation ?? booleanValue(stored.enabled, false))
+    : profile.enabled;
   const mcp = requestedMcp ?? parseMcp(stored.mcp);
   const managed: Record<string, unknown> = {
     description,
@@ -574,23 +673,34 @@ export function saveSubagentProfile(
     codemode,
     // Written once on, or once the file names it; profiles that never used MCP stay without the key.
     ...(mcp === "on" || stored.mcp !== undefined ? { mcp } : {}),
-    enabled: profile.enabled,
+    enabled,
     inherit_context: profile.inheritContext,
     run_in_background: profile.runInBackground,
     prompt_mode: promptMode,
   };
-  const skills = profile.skills === undefined ? profileNameList(stored.skills) : subagentNameList(profile.skills);
+  const { skills: requestedSkills, extensions: requestedExtensions, mcpServers: requestedServers, ...profileFields } = profile;
+  const skills = requestedSkills === null ? undefined : requestedSkills === undefined ? profileNameList(stored.skills) : subagentNameList(requestedSkills);
+  const mcpServers = requestedServers === null ? undefined : requestedServers === undefined ? profileNameList(stored.mcp_servers) : subagentNameList(requestedServers);
+  if (mcpServers !== undefined) managed.mcp_servers = mcpServers;
   if (skills !== undefined) {
     const storedSkills = profileNameList(stored.skills);
     managed.skills = storedSkills !== undefined && JSON.stringify(storedSkills) === JSON.stringify(skills)
       ? stored.skills
       : skills;
-  } else {
+  } else if (requestedSkills !== null) {
     syncFlagAlias(managed, "skills", stored.skills, loadSkills);
   }
-  // The panel has no editor for an `extensions:` list, so the file's own list always stays.
-  syncFlagAlias(managed, "extensions", stored.extensions, loadExtensions);
-  const extensions = profileExtensions(stored.extensions);
+  // As with skills: omission preserves authored lists, [] loads none, null deletes the alias.
+  const extensionNames = requestedExtensions === null ? undefined : requestedExtensions === undefined ? profileNameList(stored.extensions) : subagentNameList(requestedExtensions);
+  if (extensionNames !== undefined) {
+    const storedExtensions = profileNameList(stored.extensions);
+    managed.extensions = storedExtensions !== undefined && JSON.stringify(storedExtensions) === JSON.stringify(extensionNames)
+      ? stored.extensions
+      : extensionNames;
+  } else if (requestedExtensions !== null) {
+    syncFlagAlias(managed, "extensions", stored.extensions, loadExtensions);
+  }
+  const extensions = profileExtensions(extensionNames);
   if (model) managed.model = model;
   if (profile.thinking) managed.thinking = profile.thinking;
   if (maxTurns) managed.max_turns = maxTurns;
@@ -600,18 +710,22 @@ export function saveSubagentProfile(
   // Managed keys win; keys this app does not own follow in their original order.
   const frontmatter: Record<string, unknown> = { ...managed };
   for (const [key, value] of Object.entries(unmanagedFrontmatter(stored))) {
+    // List aliases normally carry through, but an explicit reset owns their deletion.
+    if ((key === "skills" && requestedSkills === null) || (key === "extensions" && requestedExtensions === null)) continue;
     if (!(key in frontmatter)) frontmatter[key] = value;
   }
   const yaml = stringifyYaml(frontmatter, { noRefs: true, lineWidth: 1000 }).trimEnd();
   writePrivateFileAtomicSync(filePath, `---\n${yaml}\n---\n\n${systemPrompt}\n`);
   return {
-    ...profile,
+    ...profileFields,
+    enabled,
     name,
     displayName,
     description,
     systemPrompt,
     tools,
     ...(skills !== undefined ? { skills } : {}),
+    ...(mcpServers !== undefined ? { mcpServers } : {}),
     extensions,
     ...(extensionTools.length > 0 ? { extensionTools } : {}),
     loadSkills,
@@ -629,9 +743,22 @@ export function saveSubagentProfile(
   };
 }
 
+function writableProfilePath(cwd: string, scope: SubagentWritableScope, name: string, dir: string): string {
+  // Resolve by identity within this scope only; never trust a client filePath.
+  const existing = readProfileDirectory(dir, scope, cwd)
+    .find((profile) => profile.name.toLowerCase() === name.toLowerCase());
+  const path = existing?.filePath ?? join(dir, `${name}.md`);
+  assertProfilePathWithoutLinks(path, dir);
+  if (existsSync(path)) {
+    if (!lstatSync(path).isFile() || !existing) throw new Error("Agent profile destination is not a discovered regular profile");
+  }
+  return path;
+}
+
 export function deleteSubagentProfile(cwd: string, scope: SubagentWritableScope, name: string): void {
   const safeName = assertProfileName(name);
-  const filePath = join(assertWritableProfileDirectory(cwd, scope), `${safeName}.md`);
+  const dir = assertWritableProfileDirectory(cwd, scope);
+  const filePath = writableProfilePath(cwd, scope, safeName, dir);
   if (existsSync(filePath)) unlinkSync(filePath);
 }
 
@@ -684,6 +811,7 @@ export function readSubagentSessionResources(
   const loadExtensions = isRecord(snapshot) && snapshot.loadExtensions === true;
   const codemode = isRecord(snapshot) && snapshot.codemode === true;
   const mcp = isRecord(snapshot) && snapshot.mcp === true;
+  const mcpServers = isRecord(snapshot) && Array.isArray(snapshot.mcpServers) ? subagentNameList(snapshot.mcpServers) : undefined;
   if (
     isRecord(snapshot)
     && snapshot.version === 1
@@ -691,6 +819,7 @@ export function readSubagentSessionResources(
     && snapshot.appendSystemPrompt.every((item) => typeof item === "string")
     && (!("codemode" in snapshot) || typeof snapshot.codemode === "boolean")
     && (!("mcp" in snapshot) || typeof snapshot.mcp === "boolean")
+    && (!("mcpServers" in snapshot) || mcpServers !== undefined)
     && Array.isArray(snapshot.tools)
     && snapshot.tools.every((item) =>
       typeof item === "string"
@@ -708,6 +837,7 @@ export function readSubagentSessionResources(
       loadExtensions,
       ...(codemode ? { codemode: true as const } : {}),
       ...(mcp ? { mcp: true as const } : {}),
+      ...(mcpServers !== undefined ? { mcpServers } : {}),
       ...(loadExtensions && snapshot.allExtensionTools === true ? { allExtensionTools: true as const } : {}),
       ...(typeof snapshot.exactSystemPrompt === "string" ? { exactSystemPrompt: snapshot.exactSystemPrompt } : {}),
     };

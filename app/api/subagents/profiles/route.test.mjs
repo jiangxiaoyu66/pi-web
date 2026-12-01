@@ -49,6 +49,27 @@ function jsonRequest(method, body) {
   });
 }
 
+test("batch PATCH isolates refusals, preserves foreign fields and serializes concurrent batches", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "agent-bulk-"));
+  allowFileRoot(cwd);
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(join(cwd, ".pi", "agents"), { recursive: true });
+  const file = join(cwd, ".pi", "agents", "bulk.md");
+  await writeFile(file, "---\nforeign: retained\nskills: [review]\n---\nPrompt");
+  const items = [{ scope: "workspace", name: "no" }, { scope: "project", name: "missing" }, { scope: "project", name: "bulk" }];
+  const responses = await Promise.all([false, true].map(enabled => PATCH(jsonRequest("PATCH", { cwd, profiles: items, enabled }))));
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    const { results } = await response.json();
+    assert.deepEqual(results.map(r => r.ok), [false, false, true]);
+  }
+  const text = await readFile(file, "utf8");
+  assert.match(text, /foreign: retained/);
+  assert.equal(parseFrontmatter(text).data.enabled, true);
+  assert.deepEqual(parseFrontmatter(text).data.skills, ["review"]);
+  assert.equal((await PATCH(jsonRequest("PATCH", { cwd, profiles: [], enabled: true }))).status, 400);
+});
+
 test("profile PUT and PATCH retain authored named/empty skills, activation and foreign fields", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "skill-route-"));
   allowFileRoot(cwd);
@@ -76,6 +97,69 @@ test("profile PUT and PATCH retain authored named/empty skills, activation and f
       if (authored === '[]') assert.deepEqual(stored, []);
     }
   }
+});
+
+test("project profile skill reset removes the stored list without treating [] as default", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "skill-route-reset-"));
+  allowFileRoot(cwd);
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const dir = join(cwd, ".pi", "agents");
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, "api-test-agent.md");
+  await writeFile(file, "---\nforeign: retain-me\n---\nPrompt");
+
+  async function put(skills) {
+    const response = await PUT(jsonRequest("PUT", { cwd, scope: "project", profile: profile({ skills }) }));
+    assert.equal(response.status, 200);
+    return (await response.json()).profile;
+  }
+  assert.deepEqual((await put([])).skills, []);
+  assert.deepEqual((await put(undefined)).skills, [], "omitting skills in an unrelated edit must preserve []");
+  assert.deepEqual(parseFrontmatter(await readFile(file, "utf8")).data.skills, []);
+
+  assert.equal(Object.hasOwn(await put(null), "skills"), false);
+  const { data } = parseFrontmatter(await readFile(file, "utf8"));
+  assert.equal(Object.hasOwn(data, "skills"), false, "reset must not copy the old skills list back into frontmatter");
+  assert.equal(data.load_skills, true);
+  assert.equal(data.foreign, "retain-me");
+  const listed = await GET(new Request(`http://localhost/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`));
+  const saved = (await listed.json()).profiles.find(item => item.name === "api-test-agent" && item.scope === "project");
+  assert.ok(saved);
+  assert.equal(Object.hasOwn(saved, "skills"), false);
+  assert.equal(saved.loadSkills, true);
+});
+
+test("new project roles stay off; explicit activation survives ordinary edits", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "role-project-opt-in-"));
+  allowFileRoot(cwd);
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const body = { cwd, scope: "project", profile: profile({ enabled: true }) };
+  const created = await PUT(jsonRequest("PUT", { ...body, createOnly: true }));
+  assert.equal(created.status, 200);
+  assert.equal((await created.json()).profile.enabled, false);
+  const toggled = await PATCH(jsonRequest("PATCH", { cwd, scope: "project", name: body.profile.name, enabled: true }));
+  assert.equal(toggled.status, 200);
+  assert.equal((await toggled.json()).profile.enabled, true);
+  const edited = await PUT(jsonRequest("PUT", { ...body, profile: { ...body.profile, enabled: false } }));
+  assert.equal(edited.status, 200);
+  assert.equal((await edited.json()).profile.enabled, true);
+});
+
+test('guarded project edits refuse stale snapshots and global targets', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'project-role-edit-'));
+  allowFileRoot(cwd);
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const initial = profile();
+  const create = { cwd, scope: 'project', profile: initial, createOnly: true };
+  assert.equal((await PUT(jsonRequest('PUT', create))).status, 200);
+  assert.equal((await PUT(jsonRequest('PUT', { ...create, profile: { ...initial, systemPrompt: 'must not overwrite' } }))).status, 409);
+  const sources = await (await GET(new Request(`http://localhost/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`))).json();
+  const expectedProjectProfile = sources.profiles.find(p => p.scope === 'project' && p.name === initial.name);
+  assert.equal(expectedProjectProfile.systemPrompt, initial.systemPrompt);
+  const edit = { cwd, scope: 'project', expectedProjectProfile, profile: { ...expectedProjectProfile, description: 'Updated', skills: ['review'], mcp: 'on' } };
+  assert.equal((await PUT(jsonRequest('PUT', edit))).status, 200);
+  assert.equal((await PUT(jsonRequest('PUT', edit))).status, 409);
+  assert.equal((await PUT(jsonRequest('PUT', { ...edit, scope: 'global' }))).status, 409);
 });
 
 test("profile PUT narrows malformed skill lists instead of enabling all skills", async (t) => {
@@ -163,14 +247,15 @@ test("profile PATCH retains codemode when toggling global and project profiles",
           assert.equal(saved.codemode, expected);
           assert.equal(saved.enabled, enabled);
           const { data, rest } = parseFrontmatter(await readFile(file, "utf8"));
-          assert.equal(data.codemode, expected);
-          assert.equal(data.enabled, enabled);
+          assert.equal(data.codemode, scope === "project" && !enabled ? authored : expected);
+          // A project profile without enabled defaults off; an unchanged toggle does not rewrite it.
+          assert.equal(data.enabled, scope === "project" && !enabled ? undefined : enabled);
           assert.equal(data.foreign, "retain-me");
           assert.equal(data.isolation, "worktree");
           assert.equal(data.color, "teal");
           assert.equal(data.persist_session, true);
           assert.ok(String(data.tools).includes("ext:codegraph/search"));
-          assert.equal(data.extensions, true);
+          assert.equal(data.extensions, scope === "project" && !enabled ? "all" : true);
           assert.equal(rest.trim(), "Original prompt");
 
           const listed = await GET(new Request(`http://localhost/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`));
@@ -288,7 +373,7 @@ test("profiles route keeps same-name global and project profiles independently e
   assert.equal(toggledSources.find((item) => item.scope === "global").description, "Global profile");
   assert.equal(toggledSources.find((item) => item.scope === "global").loadSkills, true);
   assert.equal(toggledSources.find((item) => item.scope === "global").loadExtensions, true);
-  assert.equal(toggledSources.find((item) => item.scope === "project").enabled, true);
+  assert.equal(toggledSources.find((item) => item.scope === "project").enabled, false);
 
   response = await DELETE(jsonRequest("DELETE", { cwd, scope: "project", name: "api-test-agent" }));
   assert.equal(response.status, 200);

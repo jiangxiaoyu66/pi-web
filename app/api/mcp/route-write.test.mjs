@@ -355,6 +355,40 @@ test("an entry that is not an object is refused for what it is, not as missing, 
   assert.equal(server(removed.body, "global", "junk"), undefined);
 });
 
+test('project switches refuse a .pi link even into another allowed root', async () => {
+  allowFileRoot(agentDir);
+  store.set(cwd, true);
+  const dir = join(cwd, '.pi');
+  await rm(dir, { recursive: true });
+  await symlink(agentDir, dir);
+  try {
+    for (const enabled of [false, null]) {
+      const response = await post({ action: 'set-in-project', name: 'lint', cwd, enabled });
+      assert.equal(response.body.reason, 'link-outside');
+    }
+    assert.equal(await readFile(globalPath, 'utf8'), globalText);
+  } finally { await rm(dir); await mkdir(dir); }
+});
+
+test("project MCP is opt-in for both catalog scopes", async () => {
+  store.set(cwd, true);
+  const added = await post({ action: "add", scope: "project", name: "new-server", text: "https://mcp.example.com/mcp", cwd });
+  assert.equal(added.status, 200);
+  assert.equal(server(added.body, "global", "lint").projectEnabled, false);
+  assert.equal(server(added.body, "project", "repo").projectEnabled, false);
+  assert.equal(server(added.body, "project", "new-server").projectEnabled, false);
+  assert.equal((await readJson(projectPath)).mcpServers["new-server"].enabled, false);
+  const enabled = await post({ action: "enable", scope: "project", name: "repo", cwd });
+  assert.equal(enabled.status, 200);
+  assert.equal((await readJson(projectPath)).mcpServers.repo.enabled, true);
+  assert.equal(server(enabled.body, "project", "repo").projectEnabled, true);
+  const override = await post({ action: "set-in-project", name: "lint", enabled: true, cwd });
+  assert.equal(server(override.body, "project", "lint").projectEnabled, true);
+  const reset = await post({ action: "set-in-project", name: "lint", enabled: null, cwd });
+  assert.equal(server(reset.body, "global", "lint").projectEnabled, false);
+  assert.equal(await readFile(globalPath, "utf8"), globalText);
+});
+
 test("a global server is turned off and on in the project alone, through an override pi reads", async () => {
   // Only where a decision trusts the project, as for any project write.
   let { status, body } = await post({ action: "set-in-project", name: "lint", enabled: false, cwd });
@@ -383,6 +417,8 @@ test("a global server is turned off and on in the project alone, through an over
   assert.equal(status, 200);
   assert.deepEqual((await readJson(projectPath)).mcpServers.lint, { enabled: true, exposure: "codemode" });
 
+  assert.equal((await post({ action: 'set-in-project', name: 'lint', cwd, enabled: null })).status, 200);
+  assert.deepEqual((await readJson(projectPath)).mcpServers.lint, { exposure: 'codemode' });
   // Remove drops the override, and the global entry applies again.
   ({ status, body } = await post({ action: "remove", scope: "project", name: "lint", cwd }));
   assert.equal(status, 200);
@@ -399,6 +435,11 @@ test("a global server is turned off and on in the project alone, through an over
   assert.equal(body.reason, "name-taken");
   assert.deepEqual((await readJson(projectPath)).mcpServers.repo, { command: "node", args: ["server.js"] });
 
+  assert.equal((await post({ action: 'set-in-project', cwd, name: 'repo', enabled: null })).status, 409);
+  assert.deepEqual((await readJson(projectPath)).mcpServers.repo, { command: 'node', args: ['server.js'] });
+  await post({ action: 'set-in-project', cwd, name: 'lint', enabled: false });
+  assert.equal((await post({ action: 'set-in-project', cwd, name: 'lint', enabled: null })).status, 200);
+  assert.equal((await readJson(projectPath)).mcpServers.lint, undefined);
   // A server that references PI_WEB_PASSWORD is never turned on, here either; off works.
   ({ status, body } = await post({ action: "set-in-project", name: "pw", enabled: true, cwd }));
   assert.equal(status, 409);

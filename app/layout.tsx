@@ -11,6 +11,10 @@ import "./sidebar-menu.css";
 const notoSansMono = Noto_Sans_Mono({
   subsets: ["latin", "cyrillic"],
   variable: "--font-noto-mono",
+  // Next's automatic fallback is Arial, not monospace. If the web font is
+  // unavailable, keep terminal text in a genuine system monospace face.
+  adjustFontFallback: false,
+  fallback: ["monospace"],
   display: "swap",
 });
 

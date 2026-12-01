@@ -17,6 +17,7 @@ await writeFile(join(agentDir, "extensions", "rtk.ts"), "export default () => {}
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
 const { GET, POST } = await jiti.import("./route.ts");
+const { POST: CHECK } = await jiti.import("./check/route.ts");
 allowFileRoot(cwd);
 
 after(async () => {
@@ -129,26 +130,38 @@ test("bulk enable restores disabled packages and keeps a filtered one's filters"
   assert.deepEqual(await readPackages(), [alpha, filtered]);
 });
 
-test("bulk toggles refuse an untrusted project's packages without stopping global ones", async () => {
-  const alpha = await makePackage("bulk-alpha");
-  const untrusted = join(root, "untrusted-project");
-  await mkdir(join(untrusted, ".pi"), { recursive: true });
-  const projectSettings = JSON.stringify({ packages: ["npm:project-only"] });
-  await writeFile(join(untrusted, ".pi", "settings.json"), projectSettings);
-  allowFileRoot(untrusted);
-  await writeFile(settingsPath, JSON.stringify({ packages: [alpha] }));
-
-  const response = await postPlugins({
-    action: "disable",
-    packages: [{ source: alpha, scope: "global" }, { source: "npm:project-only", scope: "project" }],
-  }, untrusted);
-  const body = await response.json();
-
-  assert.equal(response.status, 200);
-  assert.equal(body.results[0].error, undefined);
-  assert.match(body.results[1].error, /must be trusted/);
-  assert.deepEqual(await readPackages(), [{ source: alpha, ...off }]);
-  assert.equal(await readFile(join(untrusted, ".pi", "settings.json"), "utf8"), projectSettings);
+test("a trusted legacy project remains visible, but single and mixed mutations cannot write it", async () => {
+  const project = join(root, "legacy-project");
+  await mkdir(join(project, ".pi"), { recursive: true });
+  allowFileRoot(project);
+  const { ProjectTrustStore } = await import("@earendil-works/pi-coding-agent");
+  new ProjectTrustStore(agentDir).set(project, true);
+  const projectOnly = await makePackage("legacy-only");
+  const global = await makePackage("bulk-alpha");
+  const projectFile = join(project, ".pi", "settings.json");
+  const projectText = JSON.stringify({ packages: [projectOnly] });
+  const globalText = JSON.stringify({ packages: [global] });
+  await writeFile(projectFile, projectText);
+  await writeFile(settingsPath, globalText);
+  const catalog = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(project)}`));
+  assert.ok((await catalog.json()).packages.some(pkg => pkg.scope === "project" && pkg.source === projectOnly && !pkg.disabled));
+  for (const action of ["install", "update", "remove", "enable", "disable"]) {
+    assert.equal((await postPlugins({ action, source: projectOnly, scope: "project" }, project)).status, 403, action);
+  }
+  assert.equal((await postPlugins({ action: "disable", packages: [
+    { source: global, scope: "global" }, { source: projectOnly, scope: "project" },
+  ] }, project)).status, 403);
+  const globalUpdate = await postPlugins({ action: "update", source: projectOnly }, project);
+  assert.equal(globalUpdate.status, 500, "a scope-less update cannot find a project-only source");
+  const check = body => CHECK(new Request("http://localhost/api/plugins/check", {
+    method: "POST", body: JSON.stringify({ cwd: project, ...body }),
+  }));
+  assert.equal((await check({ scope: "project", source: projectOnly })).status, 403);
+  const checked = await check({});
+  assert.equal(checked.status, 200);
+  assert.deepEqual((await checked.json()).updates.map(item => [item.scope, item.source]), [["global", global]]);
+  assert.equal(await readFile(projectFile, "utf8"), projectText);
+  assert.equal(await readFile(settingsPath, "utf8"), globalText);
 });
 
 test("bulk toggles report a settings file the SDK could not load instead of success", async () => {

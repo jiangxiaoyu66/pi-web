@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
+import { PLUGIN_PACKAGE_SCOPES, pluginPackageEnabled, pluginExtensionEnabled } from '@/lib/plugin-sidebar-model';
 import type {
   PluginPackageInfo,
   PluginStandaloneExtensionInfo,
   PluginUpdateResult,
-  PluginsBulkResponse,
   PluginsResponse,
   ProjectTrustStatus,
 } from "@/lib/api-types";
@@ -36,8 +36,6 @@ import {
   ConfigScopeTag,
   ConfigSidebar,
   ConfigSidebarGroupLabel,
-  ConfigSidebarGroupStatus,
-  ConfigSidebarGroupSwitch,
   ConfigSidebarItem,
   ConfigSidebarList,
   ConfigSidebarText,
@@ -47,8 +45,12 @@ import {
   ConfigSwitch,
   ConfigTrustNotice,
 } from "./SettingsUi";
-import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
+import { projectTrustReloadKey } from "./settings-ui-helpers";
 import { readJsonOrThrow } from "@/lib/fetch-json";
+import { PluginBulkActions } from './PluginBulkActions';
+import { PluginCategoryViews, type PluginListView } from "./PluginCategoryViews";
+import { pluginGroupKey } from "@/lib/plugin-group-model";
+import { refreshPluginCategories } from "@/hooks/usePluginCategories";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
@@ -65,36 +67,15 @@ function packageKey(pkg: Pick<PluginPackageInfo, "source" | "scope">): string {
   return `${pkg.scope}\0${pkg.source}`;
 }
 
-/**
- * The packages a scope's group switch would change: those not already in the
- * requested state. Standalone extensions have no switch here, so they are
- * never included. Switching a group off also leaves out a filtered package:
- * disabling empties its resource lists and nothing keeps the filters, so that
- * stays a decision for its own switch.
- */
-export function packagesToSwitch<T extends Pick<PluginPackageInfo, "disabled" | "filtered">>(
-  packages: T[],
-  enabled: boolean,
-): T[] {
-  return itemsToSwitch(packages, enabled, (pkg) => !pkg.disabled, (pkg) => pkg.filtered);
-}
-
-/** Enabled filtered packages, which switching their group off leaves on. */
-export function filteredPackagesKeptOn<T extends Pick<PluginPackageInfo, "disabled" | "filtered">>(
-  packages: T[],
-): T[] {
-  return packages.filter((pkg) => !pkg.disabled && pkg.filtered);
-}
-
 function extensionKey(extension: PluginStandaloneExtensionInfo): string {
-  return `extension\0${extension.path}`;
+  return `extension\0${extension.scope}\0${extension.path}`;
 }
 
 function scopeLabel(scope: PluginScope, t: Translate): string {
   return scope === "project" ? t("skills.scope.project") : t("skills.scope.global");
 }
 
-/** A package status as shown; English keeps the lower-case API value. */
+/** SDK resolution facts, not evidence of execution in a running session. */
 function statusLabel(status: PluginPackageInfo["status"], t: Translate): string {
   return t(`plugins.status.${status}`);
 }
@@ -151,7 +132,7 @@ function findInstalledPackage(
 
 function statusColor(status: PluginPackageInfo["status"]): string {
   if (status === "loaded") return "var(--accent)";
-  if (status === "installed") return "#f59e0b";
+  if (status === "installed") return "var(--text-muted)";
   if (status === "disabled") return "var(--text-dim)";
   return "#ef4444";
 }
@@ -248,22 +229,16 @@ function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
 function AddPluginPanel({
   cwd,
   source,
-  scope,
-  projectResourcesLoaded,
   busy,
   actionError,
   onSourceChange,
-  onScopeChange,
   onInstall,
 }: {
   cwd: string;
   source: string;
-  scope: PluginScope;
-  projectResourcesLoaded: boolean;
   busy: boolean;
   actionError: string | null;
   onSourceChange: (value: string) => void;
-  onScopeChange: (scope: PluginScope) => void;
   onInstall: () => void;
 }) {
   const { t } = useI18n();
@@ -287,15 +262,13 @@ function AddPluginPanel({
       }]}
       target={
         <ConfigSaveTarget
-          value={scope}
+          value="global"
           label={t("config.saveTo")}
           options={[
             { value: "global", label: scopeLabel("global", t) },
-            { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
           ]}
-          path={installLocation(scope, cwd)}
-          disabledReason={t("trust.projectScopeUnavailable")}
-          onChange={onScopeChange}
+          path={installLocation("global", cwd)}
+          onChange={() => {}}
         />
       }
       inputLabel={t("config.source")}
@@ -351,10 +324,11 @@ function PackageDetail({
 }) {
   const { t } = useI18n();
   const key = packageKey(pkg);
-  const busy = (busyKey?.endsWith(key) || busyKey?.startsWith("bulk:")) ?? false;
+  const busy = busyKey?.endsWith(key) ?? false;
   const reloadBusy = busyKey === "reload";
-  const enabled = !pkg.disabled;
-  const canCheckForUpdates = pkg.canCheckForUpdates;
+  const enabled = pluginPackageEnabled(pkg);
+  const readOnly = pkg.scope === "project";
+  const canCheckForUpdates = !readOnly && pkg.canCheckForUpdates;
   const updateAvailable = updateStatus?.state === "update-available";
   const description = pkg.description?.trim();
   const reloadReasonId = useId();
@@ -388,12 +362,14 @@ function PackageDetail({
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
               }}
+              title={pkg.source}
+              aria-label={pkg.source}
             >
               {pkg.source}
             </span>
           </ConfigDetailHeaderInfo>
 
-          <ConfigDetailActions>
+          {!readOnly && <ConfigDetailActions>
             <ConfigButton
               size="small"
               variant={updateAvailable ? "primary" : undefined}
@@ -433,9 +409,10 @@ function PackageDetail({
               onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
               label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
             />
-          </ConfigDetailActions>
+          </ConfigDetailActions>}
         </ConfigDetailHeader>
-        {!sessionId && (
+        {readOnly && <p className="config-detail-heading-note">{t("plugins.legacyReadOnly")}</p>}
+        {!readOnly && !sessionId && (
           <div id={reloadReasonId} className="config-detail-heading-note">
             {t("i18n.openSessionToReload")}
           </div>
@@ -454,6 +431,8 @@ function PackageDetail({
           style={{ color: statusColor(pkg.status), textTransform: "capitalize" }}
         >
           {statusLabel(pkg.status, t)}
+          {pkg.status === 'installed' && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{t('plugins.installedHint')}</div>}
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{t('plugins.resolutionHint')}</div>
         </ConfigDetailGridRow>
         <ConfigDetailGridRow
           label={t("i18n.version")}
@@ -534,14 +513,14 @@ function PackageDetail({
 
 function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
   const { t } = useI18n();
-  const status = extension.enabled ? "loaded" : "disabled";
+  const status = pluginExtensionEnabled(extension) ? t('plugins.configurationEnabled') : t('plugins.status.disabled');
 
   return (
     <ConfigDetailStack>
       <ConfigDetailHeader>
         <ConfigDetailHeaderInfo>
           <ConfigScopeTag scope={extension.scope}>{scopeLabel(extension.scope, t)}</ConfigScopeTag>
-          <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
+          <ConfigDetailTitle><span title={extension.path} aria-label={extension.path}>{extension.name}</span></ConfigDetailTitle>
         </ConfigDetailHeaderInfo>
       </ConfigDetailHeader>
       <ConfigDetailGrid>
@@ -550,7 +529,8 @@ function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneE
           tone="plain"
           style={{ color: extension.enabled ? "var(--accent)" : "var(--text-dim)" }}
         >
-          {statusLabel(status, t)}
+          {status}
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{t('plugins.configurationHint')}</div>
         </ConfigDetailGridRow>
         <ConfigDetailGridRow label={t("i18n.installedPath")} mono>
           {shortenPath(extension.path)}
@@ -578,17 +558,15 @@ export function PluginsConfig({
 }) {
   const { t } = useI18n();
   const [data, setData] = useState<PluginsResponse | null>(null);
+  const [view, setView] = useState<PluginListView>('groups');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
   const [addMode, setAddMode] = useState(false);
   const [installSource, setInstallSource] = useState("");
-  const [installScope, setInstallScope] = useState<PluginScope>("global");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-  // What the last group switch left undone, shown under that scope's heading.
-  const [groupStatus, setGroupStatus] = useState<{ scope: PluginScope; error?: string; note?: string } | null>(null);
   const [updateStatuses, setUpdateStatuses] = useState<Record<string, PluginUpdateResult>>({});
   const [checkingUpdates, setCheckingUpdates] = useState<Set<string>>(new Set());
   const [checkingAll, setCheckingAll] = useState(false);
@@ -602,7 +580,7 @@ export function PluginsConfig({
   const projectResourcesLoaded = data?.projectResourcesLoaded ?? true;
 
   const groupedPackages = useMemo(() => {
-    return (["project", "global"] as PluginScope[])
+    return PLUGIN_PACKAGE_SCOPES
       .map((scope) => ({ scope, packages: packages.filter((pkg) => pkg.scope === scope) }))
       .filter((group) => group.packages.length > 0);
   }, [packages]);
@@ -610,7 +588,6 @@ export function PluginsConfig({
   const loadPlugins = useCallback(async () => {
     setLoading(true);
     setError(null);
-    setGroupStatus(null);
     try {
       const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
       const next = await readJsonOrThrow<PluginsResponse>(res);
@@ -658,7 +635,7 @@ export function PluginsConfig({
   }, [cwd, selected]);
 
   const checkForUpdates = useCallback(async (pkg?: PluginPackageInfo) => {
-    const targets = pkg ? [pkg] : packages.filter((item) => item.canCheckForUpdates);
+    const targets = (pkg ? [pkg] : packages).filter(item => item.scope === "global" && item.canCheckForUpdates);
     const keys = targets.map(packageKey);
     if (keys.length === 0) return;
 
@@ -721,11 +698,11 @@ export function PluginsConfig({
   }, [cwd, sessionId, t]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
+    if (pkg.scope !== "global") return;
     const key = packageKey(pkg);
     setBusyKey(`${action}:${key}`);
     setActionError(null);
     setActionMessage(null);
-    setGroupStatus(null);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
@@ -770,78 +747,23 @@ export function PluginsConfig({
     }
   }, [cwd, t]);
 
-  // Behaves like the package switch, for every package of one scope: the
-  // confirmation appears in the package detail and the session is reloaded by
-  // hand. Packages the route refuses keep their state and are named under the
-  // scope's heading, and so are the filtered packages switching off leaves on.
-  const setGroupPackages = useCallback(async (
-    scope: PluginScope,
-    groupPackages: PluginPackageInfo[],
-    enabled: boolean,
-  ) => {
-    const targets = packagesToSwitch(groupPackages, enabled);
-    const keptOn = enabled ? 0 : filteredPackagesKeptOn(groupPackages).length;
-    const note = keptOn > 0 ? t("plugins.bulkKeptFiltered", { count: keptOn }) : undefined;
-    setActionError(null);
-    setActionMessage(null);
-    setGroupStatus(note ? { scope, note } : null);
-    if (targets.length === 0) return;
-    const action = enabled ? "enable" : "disable";
-    setBusyKey(`bulk:${scope}`);
-    try {
-      const res = await fetch("/api/plugins", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          cwd,
-          packages: targets.map(({ source }) => ({ source, scope })),
-        }),
-      });
-      const next = await readJsonOrThrow<Partial<PluginsBulkResponse>>(res);
-      if (!next.results) throw new Error(`HTTP ${res.status}`);
-      const { results, ...plugins } = next as PluginsBulkResponse;
-      setData(plugins);
-      const failures = results.filter((result) => result.error);
-      if (failures.length < results.length) {
-        const message = enabled ? t("plugins.bulkEnabled") : t("plugins.bulkDisabled");
-        setActionMessage(sessionId ? `${message} ${t("agents.reloadRequired")}` : message);
-      }
-      if (failures.length > 0) {
-        setGroupStatus({
-          scope,
-          note,
-          error: [
-            t("plugins.bulkFailed", { count: failures.length, total: results.length }),
-            ...failures.map((failure) => `${failure.source}: ${failure.error}`),
-          ].join("\n"),
-        });
-      }
-    } catch (err) {
-      setGroupStatus({ scope, note, error: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusyKey(null);
-    }
-  }, [cwd, sessionId, t]);
-
   const installPlugin = useCallback(async () => {
     const source = normalizePluginSourceInput(installSource).trim();
     if (!source) return;
     setInstallSource(source);
-    const key = `${installScope}\0${source}`;
+    const key = `global\0${source}`;
     setBusyKey(`install:${key}`);
     setActionError(null);
     setActionMessage(null);
-    setGroupStatus(null);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "install", source, scope: installScope, cwd }),
+        body: JSON.stringify({ action: "install", source, scope: "global", cwd }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
-      const installed = findInstalledPackage(next.packages, source, installScope);
+      const installed = findInstalledPackage(next.packages, source, "global");
       setSelected(installed ? packageKey(installed) : key);
       setAddMode(false);
       setInstallSource("");
@@ -851,14 +773,13 @@ export function PluginsConfig({
     } finally {
       setBusyKey(null);
     }
-  }, [cwd, installScope, installSource, t]);
+  }, [cwd, installSource, t]);
 
   const reloadSession = useCallback(async () => {
     if (!sessionId) return;
     setBusyKey("reload");
     setActionError(null);
     setActionMessage(null);
-    setGroupStatus(null);
     try {
       await sendAgentCommand(sessionId, { type: "reload" });
       onReloaded?.();
@@ -875,8 +796,40 @@ export function PluginsConfig({
   const availableUpdateCount = Object.values(updateStatuses).filter(
     (status) => status.state === "update-available",
   ).length;
-  const hasCheckablePackages = packages.some((pkg) => pkg.canCheckForUpdates);
+  const hasCheckablePackages = packages.some((pkg) => pkg.scope === "global" && pkg.canCheckForUpdates);
   const footerBusy = loading || busyKey !== null || checkingUpdates.size > 0 || updatingAll;
+
+  const select = (key: string) => {
+    setSelected(key);
+    setAddMode(false);
+    setActionError(null);
+    setActionMessage(null);
+  };
+  const extensionRows = standaloneExtensions.map(extension => {
+    const key = extensionKey(extension);
+    return {
+      key: pluginGroupKey(extension.scope, 'extension', extension.path), label: extension.name, scope: extension.scope, actualState: extension.enabled ? t('plugins.configurationEnabled') : t('plugins.status.disabled'),
+      groupable: !extension.path.startsWith('builtin:'),
+      content: <ConfigSidebarItem key={key} active={!addMode && selected === key} title={extension.path} aria-label={extension.path} onClick={() => select(key)}>
+        <ConfigStatusDot active={pluginExtensionEnabled(extension)} />
+        <ConfigSidebarText className={`is-grow${extension.enabled ? '' : ' is-muted'}`}>{extension.name}</ConfigSidebarText>
+      </ConfigSidebarItem>,
+    };
+  });
+  const packageRows = packages.map(pkg => {
+    const key = packageKey(pkg);
+    return {
+      key: pluginGroupKey(pkg.scope, 'package', pkg.source), label: pkg.source, scope: pkg.scope, actualState: statusLabel(pkg.status, t),
+      groupable: Boolean(pkg.installedPath),
+      content: <ConfigSidebarItem key={key} active={!addMode && selected === key} title={pkg.source} aria-label={pkg.source} onClick={() => select(key)}>
+        <ConfigStatusDot active={pluginPackageEnabled(pkg)} color={statusColor(pkg.status)} />
+        <ConfigSidebarText className={`is-grow${pkg.disabled ? ' is-muted' : ''}`}>{pkg.source}</ConfigSidebarText>
+        {updateStatuses[key]?.state === 'update-available' && <span title={t('i18n.updateAvailable')} className="skill-update-indicator">↑</span>}
+      </ConfigSidebarItem>,
+    };
+  });
+  const selectedGroupKey = addMode ? null : selectedPackage ? pluginGroupKey(selectedPackage.scope, 'package', selectedPackage.source)
+    : selectedExtension ? pluginGroupKey(selectedExtension.scope, 'extension', selectedExtension.path) : null;
 
   return (
     <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
@@ -885,6 +838,7 @@ export function PluginsConfig({
 
         <ConfigSplitView>
           <ConfigSidebar>
+            <PluginBulkActions cwd={cwd} disabled={footerBusy} onBusy={busy => setBusyKey(busy ? 'bulk' : null)} onReload={loadPlugins} />
             <ConfigSidebarList>
               {loading ? (
                 <div className="config-sidebar-message">
@@ -899,86 +853,16 @@ export function PluginsConfig({
                   {t("i18n.noPlugins")}
                 </div>
               ) : (
-                <>
-                  {standaloneExtensions.length > 0 && (
-                    <div className="config-sidebar-group">
-                      <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
-                      {standaloneExtensions.map((extension) => {
-                        const key = extensionKey(extension);
-                        return (
-                          <ConfigSidebarItem
-                            key={key}
-                            active={!addMode && selected === key}
-                            title={extension.path}
-                            onClick={() => {
-                              setSelected(key);
-                              setAddMode(false);
-                              setActionError(null);
-                              setActionMessage(null);
-                            }}
-                          >
-                            <ConfigStatusDot active={extension.enabled} />
-                            <ConfigSidebarText className={`is-grow${extension.enabled ? "" : " is-muted"}`}>
-                              {extension.name}
-                            </ConfigSidebarText>
-                          </ConfigSidebarItem>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {groupedPackages.map((group) => {
-                    const enabledCount = group.packages.filter((pkg) => !pkg.disabled).length;
-                    const allEnabled = enabledCount === group.packages.length;
-                    return (
-                      <div key={group.scope} className="config-sidebar-group">
-                        <ConfigSidebarGroupLabel
-                          aside={
-                            <ConfigSidebarGroupSwitch
-                              enabled={enabledCount}
-                              total={group.packages.length}
-                              disabled={footerBusy}
-                              loading={busyKey === `bulk:${group.scope}`}
-                              label={t(allEnabled ? "plugins.groupSwitchOn" : "plugins.groupSwitchOff", { group: scopeLabel(group.scope, t) })}
-                              onChange={(enabled) => void setGroupPackages(group.scope, group.packages, enabled)}
-                            />
-                          }
-                        >
-                          {scopeLabel(group.scope, t)}
-                        </ConfigSidebarGroupLabel>
-                        {groupStatus?.scope === group.scope && (
-                          <ConfigSidebarGroupStatus error={groupStatus.error} note={groupStatus.note} />
-                        )}
-                        {group.packages.map((pkg) => {
-                          const key = packageKey(pkg);
-                          const isSelected = !addMode && selected === key;
-                          return (
-                            <ConfigSidebarItem
-                              key={key}
-                              active={isSelected}
-                              title={pkg.description ?? pkg.source}
-                              onClick={() => {
-                                setSelected(key);
-                                setAddMode(false);
-                                setActionError(null);
-                                setActionMessage(null);
-                              }}
-                            >
-                              <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
-                              <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                                {pkg.source}
-                              </ConfigSidebarText>
-                              {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
-                                <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                                  ↑
-                                </span>
-                              )}
-                            </ConfigSidebarItem>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-                </>
+                <PluginCategoryViews cwd={cwd} rows={[...extensionRows, ...packageRows]} selected={selectedGroupKey} view={view} onViewChange={setView} source={<>
+                  {extensionRows.length > 0 && <div className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{t("i18n.extensions")}</ConfigSidebarGroupLabel>
+                    {extensionRows.map(row => row.content)}
+                  </div>}
+                  {groupedPackages.map(group => <div key={group.scope} className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{scopeLabel(group.scope, t)}</ConfigSidebarGroupLabel>
+                    {packageRows.filter(row => row.scope === group.scope).map(row => row.content)}
+                  </div>)}
+                </>} />
               )}
             </ConfigSidebarList>
             <ConfigListAction
@@ -999,12 +883,9 @@ export function PluginsConfig({
               <AddPluginPanel
                 cwd={cwd}
                 source={installSource}
-                scope={installScope}
-                projectResourcesLoaded={projectResourcesLoaded}
                 busy={addBusy}
                 actionError={actionError}
                 onSourceChange={setInstallSource}
-                onScopeChange={setInstallScope}
                 onInstall={installPlugin}
               />
             ) : loading ? null : selectedExtension ? (
@@ -1067,7 +948,7 @@ export function PluginsConfig({
                     : t("i18n.checkUpdates")}
             </ConfigButton>
           )}
-          <ConfigButton variant="secondary" onClick={() => void loadPlugins()} disabled={footerBusy}>
+          <ConfigButton variant="secondary" onClick={() => { void loadPlugins(); void refreshPluginCategories(); }} disabled={footerBusy}>
              {t("i18n.refresh")}
           </ConfigButton>
         </ConfigFooter>

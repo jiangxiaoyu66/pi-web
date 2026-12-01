@@ -3,6 +3,8 @@ import {
   type McpCategoryOperation, type McpCategoryPreferences, type McpCategoriesRequest, type McpCategoriesResponse,
 } from "./mcp-categories";
 
+import type { CategoryDomain } from "./mcp-categories-file";
+
 export const MCP_CATEGORIES_STORAGE_KEY = "pi-web:mcp-categories";
 export const MCP_CATEGORIES_MIGRATED_KEY = `${MCP_CATEGORIES_STORAGE_KEY}:migrated`;
 export type McpCategoriesSnapshot = {
@@ -22,6 +24,8 @@ export const MCP_CATEGORIES_SERVER_SNAPSHOT: McpCategoriesSnapshot = {
 /** One instance per page; factory also models independent browsers in tests. No optimistic writes. */
 export function createMcpCategoriesClient(options: {
   fetch: typeof fetch;
+  /** Separate display domain; plugins have no browser legacy to migrate. */
+  domain?: CategoryDomain;
   storage: () => Pick<Storage, "getItem" | "setItem">;
 }) {
   let snapshot = MCP_CATEGORIES_SERVER_SNAPSHOT;
@@ -43,21 +47,32 @@ export function createMcpCategoriesClient(options: {
     tail = run.catch(() => {});
     return run;
   };
-  async function request(body?: McpCategoriesRequest): Promise<McpCategoriesResponse> {
+  async function request(body?: McpCategoriesRequest, retryHtml = true): Promise<McpCategoriesResponse> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await options.fetch("/api/mcp/categories", {
+      const response = await options.fetch(`/api/${options.domain ?? "mcp"}/categories`, {
         method: body ? "POST" : "GET", cache: "no-store", signal: controller.signal,
         ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
       });
-      const value = await response.json();
-      if (!response.ok) {
-        if (["invalid-name", "duplicate-name", "missing-category", "invalid-scope"].includes(value.reason)) throw new McpCategoryError(value.reason);
-        throw new Error(typeof value.reason === "string" ? value.reason : "request-failed");
+      const text = await response.text();
+      // Dev-server error/not-found pages are HTML, not category data. Only a
+      // read is safe to retry: a failed POST response may already have committed.
+      if (/^\s*</.test(text)) {
+        if (!body && retryHtml) return request(undefined, false);
+        throw new Error(`Expected category JSON, received HTML (HTTP ${response.status})`);
       }
-      if (typeof value.exists !== "boolean" || !validateMcpCategories(value.preferences)) throw new Error("invalid-response");
-      return value;
+      let value: unknown;
+      try { value = JSON.parse(text); }
+      catch { throw new Error(`Invalid category response (HTTP ${response.status})`); }
+      if (!value || typeof value !== "object") throw new Error("invalid-response");
+      const result = value as McpCategoriesResponse & { reason?: string };
+      if (!response.ok) {
+        if (result.reason === "invalid-name" || result.reason === "duplicate-name" || result.reason === "missing-category" || result.reason === "invalid-scope") throw new McpCategoryError(result.reason);
+        throw new Error(typeof result.reason === "string" ? result.reason : "request-failed");
+      }
+      if (typeof result.exists !== "boolean" || !validateMcpCategories(result.preferences)) throw new Error("invalid-response");
+      return result;
     } finally { clearTimeout(timer); }
   }
   const failed = (error: unknown, migrationBlocked = false) => publish({ loading: false, saving: false, ready: false,
@@ -71,7 +86,7 @@ export function createMcpCategoriesClient(options: {
       try {
         let result = await request();
         let warning: string | null = null;
-        if (!result.exists && !skipLegacyMigration) {
+        if (!result.exists && !skipLegacyMigration && (options.domain ?? "mcp") === "mcp") {
           // Do not silently discard unknown legacy data. A blocked/invalid read
           // needs explicit UI confirmation before bypassing migration.
           migrationBlocked = true;

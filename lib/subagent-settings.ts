@@ -100,6 +100,19 @@ export function disabledBuiltInSubagents(
   }
 }
 
+export function inheritedBuiltIns(path = getSubagentSettingsPath()): Set<string> {
+  try { return new Set(readDisabledBuiltIns(readStoredSettings(path).inheritedBuiltIns).map(name => name.toLowerCase())); }
+  catch { return new Set(); }
+}
+
+export function writeInheritedBuiltIn(name: string, enabled: boolean, path = getSubagentSettingsPath()) {
+  const stored = readStoredSettings(path);
+  const names = readDisabledBuiltIns(stored.inheritedBuiltIns).filter(item => item.toLowerCase() !== name.toLowerCase());
+  if (enabled) names.push(name);
+  mkdirSync(dirname(path), { recursive: true });
+  writePrivateFileAtomicSync(path, JSON.stringify({ ...stored, version: 1, inheritedBuiltIns: names }, null, 2));
+}
+
 export function isBuiltInSubagentsEnabled(
   settingsPath = getSubagentSettingsPath(),
 ): boolean {

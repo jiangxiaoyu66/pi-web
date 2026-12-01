@@ -548,7 +548,7 @@ export function ProjectWorktreePicker({
         )}
         {inline && <ChevronIcon size={9} className="project-picker-chevron sidebar-icon-down" />}
       </button>
-      {worktrees && (
+      {worktrees && (!inline || (context.currentBranch === undefined ? current?.branch : context.currentBranch)) && (
         <button
           ref={worktreeRef}
           type="button"
@@ -569,6 +569,12 @@ export function ProjectWorktreePicker({
           {stacked && worktrees.length > 1 && <span className="project-picker-note">{worktrees.length}</span>}
           <ChevronIcon size={9} className="project-picker-chevron sidebar-icon-down" />
         </button>
+      )}
+      {!worktrees && inline && context.currentBranch && (
+        <span className="project-picker-button" title={context.currentBranch}>
+          <BranchIcon size={11} className="project-picker-icon" />
+          <span className="project-picker-path"><span>{context.currentBranch}</span></span>
+        </span>
       )}
       {!worktrees && stacked && worktreeHint && (
         <button type="button" aria-disabled="true" tabIndex={-1} title={worktreeHint.title} className="project-picker-button is-inactive">

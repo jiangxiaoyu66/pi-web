@@ -1,3 +1,4 @@
+import { untrustedProjectServerEntries } from "./mcp-host";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
@@ -916,13 +917,20 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
     // The panel's rule for a project's servers being read (`trust.decision === true`).
     projectUntrusted: projectInfo?.trust?.decision !== true,
   });
+  const explicitProjectEnables = new Set(project && projectInfo?.trust?.decision === true
+    ? untrustedProjectServerEntries(project.cwd).flatMap(([name, value]) => isRecord(value) && value.enabled === true ? [name] : [])
+    : []);
   // A file whose servers are all listed: statuses of names it no longer defines can go.
   const listedFiles = files.filter((file) => !file.problems.some((item) => item.reason !== "auto-enable-codemode-invalid"));
   return {
     mcp: mcpAvailability(environment, internals, switches?.mcp),
     codemode: await codemodeInfo(agentDir, switches?.codemode, project && projectSettingsLoad ? project.cwd : undefined),
     files,
-    servers: withMcpStatuses(servers, listedFiles),
+    servers: withMcpStatuses(servers.map(server => project ? {
+      ...server,
+      projectEnabled: projectInfo?.trust?.decision === true && server.scope === "project" &&
+        explicitProjectEnables.has(server.name) && !server.invalidError && !server.webPasswordField,
+    } : server), listedFiles),
     ...(switches?.["tool-search"].enabled === false
       ? { toolSearchDisabled: switches["tool-search"].settingsPath ? { settingsPath: switches["tool-search"].settingsPath } : {} }
       : {}),

@@ -1,0 +1,621 @@
+/* Restrained, cohesive role-configuration surface aligned with ProjectCapabilitiesDialog. */
+.editor {
+  --role-accent: var(--accent);
+  --role-surface: color-mix(in srgb, var(--bg-panel) 55%, var(--bg));
+  --role-hairline: color-mix(in srgb, var(--border) 82%, transparent);
+  display: grid;
+  gap: 14px;
+  color: var(--text);
+  min-width: 0;
+  font-size: 13px;
+}
+
+.fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+
+/* Secondary underline tab bar — echoes dialog tabs without competing with segmented controls. */
+.tabsSection {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tabList {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabList::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 7px 12px 9px;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.tab:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+}
+
+.tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--role-accent);
+}
+
+.tab[data-tuned='true']::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--role-accent);
+  flex-shrink: 0;
+}
+
+.tabPanel {
+  min-width: 0;
+}
+
+.twoCol {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Setting cards — flat, crisp borders with restrained accent indication when tuned. */
+.row {
+  border: 1px solid var(--role-hairline);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  background: var(--role-surface);
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.row[data-layout='inline'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+}
+
+.tuned {
+  border-color: color-mix(in srgb, var(--role-accent) 34%, var(--border));
+  border-left: 3px solid var(--role-accent);
+  padding-left: 12px;
+  background: color-mix(in srgb, var(--role-accent) 4.5%, var(--bg));
+}
+
+.inlineHeader {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.inlineControl {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.heading strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.heading .restoreBtn {
+  margin-left: auto;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--role-accent);
+  background: color-mix(in srgb, var(--role-accent) 11%, transparent);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.muted {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.stack {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Compact macOS-style inline segmented control (mirrors TriStatePolicyControl). */
+.segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-panel));
+  max-width: 100%;
+}
+
+.segmentOption {
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.segmentOption:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.segmentOption[aria-checked='true'] {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+/* Switch card for complete project role booleans. */
+.switchCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--role-hairline);
+  border-radius: 9px;
+  background: var(--role-surface);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.switchCard:hover {
+  border-color: var(--border);
+}
+
+.switchMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switchMeta strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.switchInput {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, var(--bg));
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.switchInput::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 22%);
+  transition: transform 150ms ease;
+}
+
+.switchInput:checked {
+  background: var(--role-accent);
+  border-color: var(--role-accent);
+}
+
+.switchInput:checked::after {
+  transform: translateX(14px);
+}
+
+.switchInput:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Tool & fallback skill chips. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-family: var(--font-mono, inherit);
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.chip:hover:not(.inheritedChip) {
+  border-color: color-mix(in srgb, var(--role-accent) 45%, var(--border));
+}
+
+.chip:has(input:checked):not(.inheritedChip) {
+  border-color: color-mix(in srgb, var(--role-accent) 45%, var(--border));
+  color: var(--role-accent);
+  background: color-mix(in srgb, var(--role-accent) 7%, var(--bg));
+}
+
+.inheritedChip {
+  color: var(--text-muted);
+  opacity: 0.68;
+  cursor: default;
+}
+
+/* Complete-mode fields. */
+.fieldGroup {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* Form controls. */
+.editor input:not([type='checkbox']),
+.editor select,
+.editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  transition: border-color 120ms ease;
+}
+
+.editor select.compactSelect {
+  width: auto;
+  min-width: 140px;
+  padding: 5px 10px;
+}
+
+.editor input:not([type='checkbox']):focus,
+.editor select:focus,
+.editor textarea:focus {
+  border-color: var(--role-accent);
+  outline: none;
+}
+
+.editor textarea {
+  resize: vertical;
+  min-height: 84px;
+  line-height: 1.5;
+}
+
+.editor input[type='checkbox']:not(.switchInput) {
+  accent-color: var(--role-accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.actions input:not([type='checkbox']) {
+  flex: 1 1 170px;
+  width: auto;
+}
+
+/* Buttons. */
+:where(.editor button:not(.tab):not(.segmentOption)) {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 12px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+:where(.editor button:not(.tab):not(.segmentOption)):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--role-accent) 45%, var(--border));
+  background: var(--bg-hover);
+}
+
+.editor button.primary {
+  background: var(--role-accent);
+  color: var(--accent-contrast, var(--bg));
+  border-color: var(--role-accent);
+}
+
+.editor button.primary:hover:not(:disabled) {
+  background: var(--accent-hover, var(--role-accent));
+  border-color: var(--accent-hover, var(--role-accent));
+}
+
+.editor button.subtleBtn {
+  background: var(--bg-panel);
+  color: var(--text-muted);
+}
+
+.editor button.subtleBtn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.editor button.restoreBtn,
+.editor button.ghostBtn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.editor button.restoreBtn:hover:not(:disabled),
+.editor button.ghostBtn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.editor button.dangerBtn {
+  border-color: color-mix(in srgb, #dc2626 45%, var(--border));
+  background: color-mix(in srgb, #dc2626 10%, var(--bg));
+  color: #dc2626;
+}
+
+.editor button.dangerBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, #dc2626 16%, var(--bg));
+  border-color: #dc2626;
+}
+
+.editor button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.editor :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--role-accent);
+  outline-offset: 2px;
+}
+
+/* Footer action bar. */
+.footerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--role-hairline);
+}
+
+.footerActions {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.statusText {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.statusDirty {
+  color: var(--role-accent);
+  font-weight: 500;
+}
+
+.statusSaved {
+  color: #15803d;
+  font-weight: 500;
+  margin: 0;
+}
+
+.alert {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, #dc2626 35%, var(--border));
+  background: color-mix(in srgb, #dc2626 6%, var(--bg));
+  color: #dc2626;
+  font-size: 12px;
+}
+
+/* Collapsible details (JSON preview & advanced derivation). */
+.editor details {
+  border-top: 1px solid var(--role-hairline);
+  padding-top: 10px;
+}
+
+.editor summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.editor summary:hover {
+  color: var(--text);
+}
+
+.detailsBody {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.editor pre {
+  margin: 8px 0 0;
+  overflow: auto;
+  max-height: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--role-hairline);
+  background: var(--bg-panel);
+  border-radius: 7px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.notice {
+  border: 1px solid color-mix(in srgb, var(--role-accent) 32%, var(--border));
+  border-left: 3px solid var(--role-accent);
+  background: color-mix(in srgb, var(--role-accent) 5%, var(--bg-panel));
+  padding: 11px 14px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.projectOnly {
+  border-color: color-mix(in srgb, #10b981 36%, var(--border));
+  border-left-color: #10b981;
+  background: color-mix(in srgb, #10b981 6%, var(--bg-panel));
+}
+
+.confirmation {
+  border: 1px solid color-mix(in srgb, #dc2626 32%, var(--border));
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  background: color-mix(in srgb, #dc2626 4%, var(--bg));
+}
+
+.confirmation p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .twoCol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tab,
+  .segmentOption {
+    min-height: 40px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .statusSaved {
+    color: #4ade80;
+  }
+}
