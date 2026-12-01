@@ -2,6 +2,13 @@
 
 分支、数据目录、启动及同步约定见 [Miro 工作流](miro-workflow.md)；本 Fork 的稳定主线是 `miro/main`，开发集成为 `miro/dev`。首次整理与 PiWeb 0.18.0 / Pi 1.6.0 升级的完整验收见 [升级记录](miro-upgrade-2026-11-25.md)：3820 项通过、0 失败、2 项原有跳过，并完成隔离真实 HTTP 重启与全部定制浏览器回归。下列各功能小节保留其阶段性专项证据，正式服务状态以部署回执为准。
 
+## 新会话顶部显示当前分支
+
+- 新会话上下文栏只要有分支就显示，包含仓库子目录；没有分支（非 Git、detached HEAD 或尚未取得有效列表）则隐藏。子目录仅显示文本，不提供 worktree 菜单。
+- `SessionSidebar.tsx` 从当前 cwd 的列表及服务端 `currentWorktreePath` 提取 `currentBranch`；`lib/new-session-context.ts` 独立传递展示信息并纳入变化签名，切换目录不沿用旧分支；`ProjectWorktreePicker.tsx` 仅调整 inline 展示。原文件区切换器、`isTopLevel` 和项目身份规则不变，不增加接口、授权或配置。
+- 验证：`lib/new-session-context.test.mjs`、`components/ProjectWorktreePicker.test.mjs`、`hooks/new-session-switch.test.mjs` 共 29/29 通过，含子目录只读展示、无分支隐藏、桌面/手机渲染、跨目录旧分支隔离及既有 #1289 身份回归；`tsc --noEmit --incremental false`、改动代码 ESLint、`git diff --check` 通过。未运行浏览器交互、全量测试或构建，未启动服务。
+- 此展示属于 Web UI，扩展没有对应栏位插槽。上游提供等价展示后可移除此定制；本轮未进行网络调研。
+
 ## 复制会话 JSONL 文件路径
 
 普通、置顶或归档会话行的右键 / ⋯ 菜单提供“复制 JSONL 文件路径”。复制的是服务器上**所点会话**的 `SessionInfo.path` 原值，不拼接文件名、不读取正文、不切换会话；远程浏览器得到的仍是服务器路径。未落盘的临时会话不提供此操作。
@@ -27,7 +34,30 @@
 - **边界**：仅聚焦，不发送消息、不请求麦克风、不启动豆包语音；移动端是否弹出当前输入法由实际浏览器和系统决定，PWA 无豁免。
 - **验证**：`AppShell.autofocus.test.mjs` 与原 `ChatInput.focus.test.mjs` 共 24 项通过；TypeScript 与改动文件 ESLint 通过。独立无头 Chrome 验证桌面及 393px 手机模拟下参数开/关、聚焦后直接输入、手动失焦后不重抢，均无页面错误；未使用真实 OPPO 验证软键盘。
 
+## 设置与项目能力开关视觉对齐
+
+- 按用户确认的项目能力截图，统一为紧凑描边外壳、灰/蓝/橙轨道与白色滑块；全局开关与 `CapabilitySwitch` 共用 `app/settings.css` 的 `.config-switch`，模块 CSS 仅保留位置与手机命中区域。计数右对齐，既有角色基础信息保持在 Tab 外。不改启停、加载、权限及写入接口。
+- Web 设置控件无扩展样式插槽，因此直接复用共享组件视觉，不新增 SDK 配置。上游关联 <https://github.com/agegr/pi-web>；前序 settings consistency / switch settings 检索无明确对应结果，不代表不存在。上游采用等价共享样式时可移除此定制。
+- 验证：19 项相关 Node 测试、TypeScript、定向 ESLint、差异空白检查通过；`e2e/settings-switch-style.mjs` 使用隔离的生产 SettingsUi 标记和 CSS 验证 1440/390px、亮/暗模式、三态尺寸及键盘焦点，截图 `/tmp/pi-web-settings-switch-style/`。未进行真实页面全流程或写接口验收。
+
+## 全局子代理配置 Tab 对齐
+
+- **目的**：全局子代理与项目角色编辑器复用 `RoleSettingsTabs`，提供系统提示词、模型、技能、MCP、扩展五个 Tab；技能与扩展名单可编辑，区分默认全部与显式空列表。保留原保存作用域、内置只读、MCP chat-only 限制，不改运行时权限。
+- **接入与边界**：`components/AgentsConfig.tsx`、`components/miro/AgentRoleResources.tsx`；技能复用 `RoleResourceList`，目录沿用既有 skills/plugins API，全局角色不列出项目专属资源。Web 设置表单没有扩展注入接口，故复用 Fork 的现有共享组件，不新增 SDK 字段或配置格式。
+- **保存与验证**：`lib/subagents.ts` 对扩展名单补齐与技能一致的更新契约：省略保留、`[]` 显式空、`null` 删除，保留未知 frontmatter 和未修改名单原拼写。`components/AgentsConfig.lists-api.test.mjs` 在临时目录验证真实 API；子代理完成 83 项专项测试及 30142 无头浏览器回归，主代理复跑 8 项表单/API 测试、TypeScript 与 `git diff --check` 通过。浏览器写请求使用 mock，不修改真人角色文件；LSP 未确认干净，以实际类型检查为准。
+- **移除条件**：上游检索未发现直接对应实现（不代表确定不存在），关联仓库 <https://github.com/agegr/pi-web>；上游提供等价 Tab 与名单编辑后可移除此接入。
+
+## 插件双视图与用途分组
+
+- **目的与范围**：插件设置和项目能力的插件页都有「按来源」「按分组」。按来源保留原列表；按分组把文件型独立扩展和已安装的 npm/git/local 插件包混排，标记全局或项目来源，支持创建、改名、删除、折叠、移动以及未分组。即使只有独立扩展也能新建分组。未安装包及 SDK 的 `builtin:` 伪路径保持只读列表行。分组只整理；仅全局插件包详情保留原单包开关，项目包和独立扩展没有新开关。旧批量 API 保留兼容，页面不再调用。单包禁用覆盖资源过滤的原有风险不变。
+- **官方边界**：核对当前 Pi 1.6.0 的 `docs/settings.md`、`docs/packages.md` 和 `docs/extensions.md`：packages 对象仅控制资源加载与过滤，扩展 UI/资源发现没有 Web 管理列表分组插槽，不能用配置表达纯展示分组。本次不修改 SDK 或扩展协议。上游 plugin group / plugin categor 已由前序检索，无直接结果，不推断官方排期；关联仓库 <https://github.com/agegr/pi-web>。
+- **复用与数据**：`PluginCategoryViews` 复用通用 `CategoryList`。`/api/plugin-groups/categories?cwd=…` 先校验项目访问权限，读写只返回该 cwd 的分类；成员键区分作用域、包或扩展、原始包来源或 SDK 路径。首次编辑在锁内从原 `plugins-categories.json` 的全局及当前项目桶继承，同名分类合并且保留包归属；之后按 cwd 独立保存在 `${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-web/plugin-groups-categories.json`，包括全局条目在此项目视图里的归属。原文件和旧 API 不变，不写资源配置，不 reload。每次打开默认「按来源」。
+- **安全维护**：复用 MCP 有界读取、校验、锁和原子写入；崩溃遗留锁按 `docs/agents/mcp-settings.md` 的人工恢复流程，只处理确切的 `plugin-groups-categories.json.lock`，绝不自动删锁。不改变 Pi 信任及资源发现，不读写 MCP/Skills 分类。
+- **验证与移除**：`lib/plugin-group-model.test.mjs` 覆盖旧数据继承、同源身份冲突、持久化和跨项目隔离；`e2e/plugins-categories.mjs` 使用隔离模拟数据覆盖只有扩展、同组混排、两个入口及开关边界。上游提供等价展示分组和服务端持久化后，可移除此接入而保留原插件管理行为。
+
 ## MCP 展示分类
+
+项目能力面板的 MCP 摘要按服务器名称计数，同名来源中有生效且启用的条目才算已启用。来源树仍按文件列出；详情分别展示文件开关（override 为合并值）、本项目启用状态和最近连接记录。历史记录不是项目 opt-in。
 
 - **目的**：复用现有 MCP 窗口，按项目 / 全局分层，自定义一层分类，支持折叠、新建、改名、删除和移动 Server。
 - **为何不只用扩展**：扩展管理 MCP 工具，不能替代 Web 管理页列表布局；本实现不修改扩展 API 或 Pi SDK。
@@ -64,6 +94,14 @@
 4. 检查文本（含 source/preview/diff/binary）、图片、音频、视频、PDF/Word 工具栏。切换项目/worktree/文件后旧菜单不应作用于新目标。
 5. 用中文、空格和 `#?%:` 文件名检查请求链接。协议请求无法自动证明桌面应用已打开；最终唤起由用户在本机确认。
 
+## 子代理按来源与目录分组
+
+- **目的**：Agents 设置侧栏按内置、全局、项目及已发现配置目录分组，可折叠，并批量启用/停用组内全部后代；保留单条开关，workspace 来源仍只读。分组 UI 不移动配置文件，不新增自定义分类存储。递归发现补全见下条。
+- **接入**：`components/AgentProfileTree.tsx`、`lib/agent-profile-tree.ts`、`components/AgentsConfig.tsx` 及 `/api/subagents/profiles` PATCH 批量入口。复用 Skills 层级样式、共享分组开关和原有配置写入；批量逐项报告失败，写操作在单服务进程内串行化，不承诺跨进程互斥。
+- **边界**：Web 设置列表没有对应扩展插槽；递归目录也没有可复用的发现/写路径扩展钩子。`lib/subagents.ts` 补全同 scope 递归发现及既有 profile 原路径编辑/开关/删除，保持信任与跨 scope 优先级；同 scope 根文件优先，其后按相对路径字典序首个有效名称胜出。拒绝符号链接、限制扫描深度/条目/字节；详见 `docs/agents/subagents.md`。不改变 Pi 子代理协议。真实配置迁移必须等所有运行中消费者加载新实现，并在扫描范围外备份后单独执行。
+- **递归回归**：`lib/subagent-recursive.integration.test.mjs`、`app/api/subagents/profiles/recursive.integration.test.mjs` 覆盖真实临时目录与 API 原路径写入；上游提供等价递归及原路径 mutation 语义后可移除此补丁。
+- **回归**：分组模型、组件及 profiles API 专项测试；浏览器验收结果另记交付摘要。上游查询未完成（本轮环境无 `gh`），不据此判断官方计划；[上游](https://github.com/agegr/pi-web)提供等价分组及批量语义后可移除此定制。
+
 ## Skills 按来源与目录分组
 
 - **目的**：按全局/项目/插件来源及目录层级展示技能，减少长列表定位成本；同名但来源不同的插件不合并。
@@ -72,6 +110,23 @@
 - **回归**：相邻模块 Node 测试及 `e2e/skills-grouping.mjs`。本轮浏览器 8/8 检查通过，覆盖来源隔离、折叠后详情、键盘操作、批量操作互锁/部分失败提示及 1440–320px 响应式布局；没有修改真实技能文件。
 - **上游关联**：以 `docs/skills-grouping-plan.md` 的调研为准；本轮合并目标尚未替代此定制。
 - **可删除条件**：官方提供等价来源分组、目录层级和批量操作语义时，核对用例后再移除。
+
+## 项目技能加载详情
+
+- **目的与接入**：项目能力技能详情可单项加载、不加载、恢复继承；`components/miro/ProjectSkillLoadingControl.tsx` 接入 `ProjectCapabilitiesDialog.tsx`，通过新 `/api/miro/project-skills` 调用 `lib/miro-project-skills-settings.ts`。扩展无法替换 Web 配置详情控件，因此仅增加这一 UI/API 接入，不修改 SDK 或运行时过滤。
+- **配置边界**：只写目标项目 `.pi/settings.json`，直接路径使用普通路径与精确 `+/-` 配对，npm 使用 `autoload:false` 增量；全局配置、SKILL.md、旧私有 overrides 不变。复杂配置拒绝，不做组批量。详情展示加载与仅手动权限区别、显式重载提示；现有会话不自动重载。
+- **安全与测试**：canonical/allow-list cwd、SDK 资源身份、信任、普通文件及大小检查，锁内重读、冲突保护、原子替换。锁禁止超时接管，崩溃可能遗留锁。`lib/miro-project-skills-settings.test.mjs` 使用临时 HOME/agent/project，覆盖直接路径、npm 增量/继承、手动权限、兄弟规则、并发及拒绝，断言全局与技能文件字节不变。专项及相邻 Node 回归 30/30、tsc 通过；定向 ESLint 0 错误（既有 Dialog effect 警告 1 条）。没有运行桌面/浏览器验收或全量测试。
+- **已知限制**：技能定制汇总暂不统计项目加载选择；非 npm 包及复杂用户规则需手动编辑。左栏支持单项及原子批量加载控制，含不可操作项时整组拒绝；保存后刷新失败应重读核实，运行中会话须手动 /reload。
+- **上游依据**（2026-11-30 查询）：[Pi #12550](https://github.com/earendil-works/pi/issues/12550) 维护者确认普通路径和负向路径必须配对；[Pi #11701](https://github.com/earendil-works/pi/issues/11701) 说明过滤作用域；[PR #10688](https://github.com/earendil-works/pi/pull/10688) 未合并，包 manifest 边界仍需防回归。不宣称官方计划交付新能力。
+- **可删除条件**：上游 Web 提供同等项目单项官方配置编辑、安全恢复继承与重载提示后移除这些接入，保留官方 settings 数据。
+
+## 插件用途与归档展示
+
+- 在既有插件分组上增加在用/弃用层级、用途说明与只读归档；实际加载状态独立展示。来源视图保留原有管理入口，不修改 SDK 协议或插件配置。
+- 新增 `lib/plugin-display-file.ts`、`app/api/plugins/display/route.ts`、显式迁移脚本 `bin/import-plugin-display.mjs`；增量接入 `PluginCategoryViews.tsx` 和 `PluginsConfig.tsx`，复用既有类别列表与安全写入设施。
+- 数据：`getAgentDir()/pi-web/plugin-display.json`；用途类别继续在独立 `plugin-groups-categories.json`。不写 settings.json、不移动插件、不修改归档/备份。一次性读取固定 manifest，禁止扫描归档源码/递归 backups。项目说明按 cwd 隔离且检查信任；同名不同来源不合并。
+- 本轮专项 Node 测试 21/21、`tsc --noEmit --incremental false`、改动文件 ESLint、`git diff --check` 通过；全仓 lint 0 错误、5 条其他既有文件警告。未运行全量测试或构建。真实一次性迁移导入 43 条种子，加当前展示默认值后 55 条；33 条 archive-only，其中配套 Skill 有独立标识。未将真实清单或个人路径提交到仓库。
+- 桌面/390px 手机只读浏览器验收脚本 `e2e/plugins-purpose.mjs` 阻断真实写入；归档无恢复或启用操作。当前说明使用列表内原生折叠详情，尚未接入手机全屏详情层级；已有分组桶经显式迁移锁内增量补齐，仅缺失成员/类别补入，已有分类名、归属及折叠保留；重复运行字节幂等。真实已有桶核验 43/43 弃用种子均有用途归属。新增 `PluginBulkActions.tsx` 独立全局范围入口，只对在用可操作包批量启停，排除归档/弃用/项目/缺失，停用保护 filtered；确认具体清单后复核标签，复用原 API。浏览器批量启停使用 mock，无真实插件写入。上游提供等价展示与安全持久化时可移除此定制。
 
 ## 稳定分支启动门禁
 

@@ -35,6 +35,7 @@ import {
 import type { SessionEntry } from "./types";
 import type { DebugParentNotification, DebugSubagentRun } from "./debug-types";
 import { buildSubagentPromptPlan } from "./subagent-prompt";
+import { projectSkillsHook } from "./miro-project-runtime";
 import { createSubagentSkillsBinding } from "./subagent-skills";
 import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits } from "./subagent-input";
 import { getProjectTrustStatus } from "./project-trust";
@@ -671,6 +672,7 @@ export function createSubagentController(
             cwd: childCwd,
             projectTrusted: () => settingsManager.isProjectTrusted(),
             codemode: codemodeEnabled,
+            mcpServers: profile.mcpServers,
           })
         : undefined;
       const extensionFactories = [
@@ -687,6 +689,7 @@ export function createSubagentController(
         resourceLoaderOptions: {
           ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }),
           ...skillsBinding.loaderOptions,
+          skillsOverride: projectSkillsHook(parent.cwd, skillsBinding.loaderOptions.skillsOverride),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
           noPromptTemplates: true,
           noThemes: true,
@@ -744,6 +747,7 @@ export function createSubagentController(
           tools: [...activeTools],
           ...(codemodeEnabled ? { codemode: true as const } : {}),
           ...(mcpEnabled ? { mcp: true as const } : {}),
+          ...(profile.mcpServers !== undefined ? { mcpServers: [...profile.mcpServers] } : {}),
           loadSkills: profile.loadSkills,
           ...(profile.skills !== undefined ? { skills: [...profile.skills] } : {}),
           loadExtensions: profile.loadExtensions,
@@ -958,6 +962,8 @@ export function createSubagentController(
     if (existing.status === "running" || existing.status === "queued") throw new Error("Subagent is already running");
     const parent = dependencies.getSession(parentSessionId);
     if (!parent?.isAlive()) throw new Error("Parent session is no longer available");
+    const profile = resolveSubagentProfile(parent.cwd, existing.profile);
+    if (!profile) throw new Error(`Unknown or disabled subagent profile: ${existing.profile}`);
     const sessionPath = existing.sessionPath || await dependencies.resolveSessionPath(request.sessionId);
     if (!sessionPath) throw new Error(`Subagent session file not found: ${request.sessionId}`);
     let wrapper = dependencies.getSession(request.sessionId);
@@ -1028,7 +1034,7 @@ export function createSubagentController(
       const limiter = installTurnLimiter(
         wrapper!.inner as unknown as TurnLimitedSession,
         stored,
-        resolveSubagentProfile(parent.cwd, existing.profile)?.maxTurns,
+        profile.maxTurns,
       );
       try {
         if (!wrapper!.isAlive()) throw new Error(CLOSED_BEFORE_RUN);

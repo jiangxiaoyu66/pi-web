@@ -1675,6 +1675,8 @@ export function AppShell() {
   const sidebarContent = (
     <>
       <SessionSidebar
+        settingsCwd={projectTrustCwd}
+        onCapabilitySettings={openSettingsSection}
         selectedSessionId={selectedSession?.id ?? null}
         onSelectSession={handleSelectSession}
         onSelectSideChat={handleSelectSideChat}

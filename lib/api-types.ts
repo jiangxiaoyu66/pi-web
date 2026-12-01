@@ -97,6 +97,7 @@ export interface SkillInfo {
     scope?: string;
     origin?: string;
     baseDir?: string;
+    packageRoot?: string;
   };
   grouping?: {
     scope: "project" | "global" | "path";
@@ -105,14 +106,25 @@ export interface SkillInfo {
     sourceLabel: string;
     rootKey: string;
     directorySegments: string[];
+    /** SDK package-root-relative directory metadata for the project capability sidebar. */
+    packageDirectorySegments?: string[];
   };
   install?: SkillInstallInfo;
+  /**
+   * Present only on a skill Pi's own configuration keeps out of the effective list
+   * (`enabled: false` from the SDK's resource resolution). `source`/`scope` are the
+   * SDK's path metadata, not a reason pi-web inferred: the SDK does not report which
+   * pattern matched, so nothing here claims to know.
+   */
+  excluded?: { source: string; scope: string };
 }
 
 export interface SkillsResponse {
   skills: SkillInfo[];
   diagnostics: ResourceDiagnostic[];
   projectResourcesLoaded: boolean;
+  /** Skills resolved but excluded by Pi's settings; never part of `skills`. */
+  excluded?: SkillInfo[];
 }
 
 export interface SkillContentResponse {
@@ -250,6 +262,8 @@ export interface McpConfigFileInfo {
  * secrets are masked.
  */
 export interface McpServerInfo {
+  /** Effective project opt-in (present when a project was requested). */
+  projectEnabled?: boolean;
   name: string;
   scope: McpScope;
   sourcePath: string;

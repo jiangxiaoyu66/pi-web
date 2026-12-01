@@ -69,6 +69,7 @@ import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
 import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
+import { projectSkillsHook } from "./miro-project-runtime";
 import { createSubagentSkillsBinding } from "./subagent-skills";
 import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire";
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues";
@@ -3653,6 +3654,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           projectTrusted: () => settingsManager.isProjectTrusted(),
           codemode: subagentResources.codemode === true,
+          mcpServers: subagentResources.mcpServers,
         })
       : undefined;
     const skillsBinding = subagentResources ? createSubagentSkillsBinding({
@@ -3677,6 +3679,7 @@ export async function startRpcSession(
         ? {
             ...subagentExtensionLoaderOptions(subagentResources),
             ...skillsBinding!.loaderOptions,
+            skillsOverride: projectSkillsHook(sessionCwd, skillsBinding!.loaderOptions.skillsOverride),
             extensionFactories: subagentExtensionFactories,
             noPromptTemplates: true,
             noThemes: true,
@@ -3692,6 +3695,7 @@ export async function startRpcSession(
         : chatOnly
           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
         : {
+            skillsOverride: projectSkillsHook(sessionCwd),
             extensionFactories: [
               llamaCppExtension,
               ...(builtins?.extensions ?? []),

@@ -1,0 +1,47 @@
+.panel, .prompt { min-width: 0; color: var(--text); font-size: 13px; line-height: 1.6; }
+.panel { display: grid; gap: 12px; }
+.panel p, .prompt p { margin: 0; }
+.header, .actions, .pathActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.header { justify-content: space-between; }
+.target, .local, .files { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); overflow-wrap: anywhere; }
+.target code, .local code, .files code, .results code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.muted, .local p { color: var(--text-muted); }
+.warning { color: var(--warning, #b7791f); }
+.error { color: var(--error, #dc4545); white-space: pre-wrap; overflow-wrap: anywhere; }
+.form, .field, .local { display: grid; gap: 10px; min-width: 0; }
+.field input { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+.field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.results { list-style: none; padding: 0; margin: 0; }
+.results li, .file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.results li > span { min-width: 0; flex: 1 1 160px; }
+.results small { display: block; color: var(--text-muted); }
+.pathActions { font-size: 12px; }
+.diagnostic { max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The reused official form cannot offer a global target in this project-only flow. */
+.projectMcp :global(.config-scope-switch) { display: none; }
+.prompt { display: grid; gap: 12px; }
+.files { display: grid; gap: 4px; }
+.file:last-child { border-bottom: 0; }
+.file code { flex: 1 1 180px; }
+.prompt :global(.project-prompt-controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prompt :global(.project-prompt-controls button) { padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.prompt :global(.project-prompt-controls button[aria-pressed=true]), .prompt :global(.project-prompt-point[aria-pressed=true]) { background: var(--bg-selected); outline: 1px solid var(--accent); }
+.prompt :global(.project-prompt-comparison) { container-type: inline-size; max-height: min(55dvh, 36rem); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); }
+.prompt :global(.project-prompt-pair) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.prompt :global(.project-prompt-pair + .project-prompt-pair) { border-top: 1px solid var(--border); }
+.prompt :global(.project-prompt-pair > :nth-child(2)) { border-inline-start: 1px solid var(--border); }
+.prompt :global(.project-prompt-cell), .prompt :global(.project-prompt-headings strong), .prompt :global(.project-prompt-detail) { min-width: 0; padding: 12px; }
+.prompt :global(.project-prompt-headings) { position: sticky; top: 0; z-index: 1; background: var(--bg-panel); box-shadow: 0 1px var(--border); }
+.prompt :global(.project-prompt-mobile-heading) { display: none; }
+.prompt :global(.project-prompt-text), .prompt :global(.project-prompt-detail pre) { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.65 var(--font-mono, monospace); }
+.prompt :global(.project-prompt-point) { display: inline; padding: 0; font: inherit; color: inherit; border-bottom: 1px dashed var(--accent); background: var(--bg-hover); white-space: inherit; overflow-wrap: inherit; cursor: pointer; }
+.prompt :global(.project-prompt-detail) { margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); overflow-wrap: anywhere; }
+.prompt :global(.project-prompt-detail pre) { margin-top: 8px; max-height: 15rem; overflow: auto; }
+.prompt details { color: var(--text-muted); overflow-wrap: anywhere; }
+@container (max-width: 38rem) {
+  .prompt :global(.project-prompt-pair) { grid-template-columns: minmax(0, 1fr); }
+  .prompt :global(.project-prompt-headings) { display: none; }
+  .prompt :global(.project-prompt-mobile-heading) { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+  .prompt :global(.project-prompt-pair > :nth-child(2)) { border-inline-start: 0; border-top: 1px dashed var(--border); }
+  .prompt :global(.project-prompt-pair + .project-prompt-pair) { border-top-width: 2px; }
+}

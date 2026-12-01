@@ -300,7 +300,10 @@
 }
 
 .config-sidebar-group-count {
+  min-width: 4ch;
+  text-align: end;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
@@ -961,7 +964,8 @@
   border-right: 1px solid var(--border);
 }
 
-.config-scope-switch-option[aria-pressed="true"] {
+.config-scope-switch-option[aria-pressed="true"],
+.config-scope-switch-option[role="tab"][aria-selected="true"] {
   background: var(--bg-selected);
   color: var(--text);
   font-weight: 600;
@@ -986,9 +990,60 @@
   font-size: inherit;
 }
 
-.config-scope-switch.is-small .config-scope-switch-option[aria-pressed="true"] {
+.config-scope-switch.is-small .config-scope-switch-option[aria-pressed="true"],
+.config-scope-switch.is-small .config-scope-switch-option[role="tab"][aria-selected="true"] {
   color: var(--text);
   font-weight: 600;
+}
+
+.plugin-category-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
+  min-width: 0;
+}
+.plugin-category-row > .config-sidebar-item { grid-column: 1; grid-row: 1; width: 100%; }
+.plugin-category-row .config-sidebar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-purpose-detail { display: contents; }
+.plugin-purpose-detail > summary { grid-column: 2; grid-row: 1; list-style: none; cursor: pointer; text-align: center; color: var(--text-dim); font-size: 13px; padding-block: 6px; border-radius: 4px; }
+.plugin-purpose-detail > summary::-webkit-details-marker { display: none; }
+.plugin-purpose-detail > summary:hover { color: var(--text); background: var(--bg-hover); }
+.plugin-purpose-fields { grid-column: 1 / -1; padding: 8px 10px 10px 22px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text-muted); background: var(--bg-panel); }
+.plugin-purpose-detail:not([open]) > .plugin-purpose-fields { display: none; }
+.plugin-purpose-fields p { margin: 6px 0; }
+.plugin-purpose-fields label { display: block; margin-block: 6px; }
+.plugin-purpose-fields textarea { box-sizing: border-box; min-height: 60px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+.plugin-purpose-fields button, .plugin-bulk-buttons button { border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 11px; color: var(--text); background: var(--bg); cursor: pointer; }
+.plugin-bulk-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.plugin-bulk-buttons button:disabled { opacity: .45; cursor: not-allowed; }
+.plugin-bulk-toolbar { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
+.plugin-bulk-toolbar summary { cursor: pointer; line-height: 24px; }
+.plugin-bulk-toolbar p { margin: 6px 0; font-size: 11px; line-height: 1.5; }
+.plugin-management-section > summary { padding: 8px 10px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--text); }
+.plugin-management-section .mcp-category-heading { padding-inline-start: 16px; }
+.plugin-management-section .mcp-category-server .plugin-category-row > .config-sidebar-item { padding-inline-start: 30px; }
+.plugin-management-section .mcp-category-section { margin-block: 0 4px; }
+.plugin-purpose-detail > summary:focus-visible, .plugin-bulk-toolbar summary:focus-visible, .plugin-management-section > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .plugin-purpose-detail > summary { padding-block: 10px; }
+}
+
+.mcp-category-server > .plugin-category-row,
+.plugin-category-row > .config-sidebar-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-category-server .plugin-category-row > .config-sidebar-item {
+  padding-inline-start: 22px;
+  padding-inline-end: 2px;
+}
+
+.plugin-category-scope {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding-inline: 4px;
 }
 
 .config-scope-switch-reason {
@@ -1466,34 +1521,62 @@
 .config-switch {
   position: relative;
   flex-shrink: 0;
-  width: 32px;
-  height: 18px;
+  box-sizing: border-box;
+  width: 36px;
+  height: 20px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-selected);
+  border-radius: 999px;
+  background: var(--bg-panel);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .config-switch[aria-checked="true"] {
   border-color: var(--accent);
-  background: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
 }
 
-.config-switch:not(:disabled):hover {
+.config-switch:not(:disabled):not([aria-readonly="true"]):hover {
   border-color: var(--text-muted);
 }
 
-.config-switch[aria-checked="true"]:not(:disabled):hover {
+.config-switch[aria-checked="true"]:not(:disabled):not([aria-readonly="true"]):hover {
   border-color: var(--accent-hover);
-  background: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
 }
 
+/* One compact switch for Settings and project capabilities: outlined shell + colored track. */
 .config-switch::before {
   content: "";
   position: absolute;
+  inset: 4px 7px;
+  border-radius: 999px;
+  background: #9ca3af;
+}
+
+.config-switch[aria-checked="true"]::before {
+  background: var(--accent);
+}
+
+.config-switch::after {
+  content: "";
+  position: absolute;
   inset: -5px -3px;
+}
+
+.config-switch[aria-readonly="true"] {
+  display: inline-block;
+  vertical-align: middle;
+  cursor: default;
+}
+
+.config-switch:is([aria-checked="mixed"], [data-partial="true"])::before {
+  background: #f59e0b;
+}
+
+.config-switch:is([aria-checked="mixed"], [data-partial="true"]) .config-switch-knob {
+  transform: translateX(5px);
 }
 
 .config-switch:disabled {
@@ -1507,33 +1590,23 @@
 
 .config-switch-knob {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
+  top: 6px;
+  left: 9px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--text-muted);
+  background: #fff;
   transition: transform 0.15s, background 0.15s;
 }
 
 .config-switch[aria-checked="true"] .config-switch-knob {
-  transform: translateX(14px);
-  background: var(--bg);
-}
-
-.config-switch.is-small {
-  width: 24px;
-  height: 14px;
-  border-radius: 7px;
-}
-
-.config-switch.is-small .config-switch-knob {
-  width: 8px;
-  height: 8px;
-}
-
-.config-switch.is-small[aria-checked="true"] .config-switch-knob {
   transform: translateX(10px);
+}
+
+/* Keep the size API compatible; compact controls now share one geometry. */
+.config-switch.is-small {
+  width: 36px;
+  height: 20px;
 }
 
 .config-switch:focus-visible {

@@ -45,6 +45,8 @@ export interface NewSessionOptions {
 export interface NewSessionContext {
   cwd: string;
   project: ProjectChoice;
+  /** Display only: the cwd's branch, independent of worktree switching. */
+  currentBranch?: string | null;
   /**
    * The project's checkouts, only at the top of a git checkout (the files
    * tab's switcher rule): a subdirectory keeps its own identity. Else null.
@@ -99,13 +101,14 @@ export function contextForCwd(
 ): NewSessionContext {
   if (context?.cwd === cwd) return context;
   if (context?.worktrees?.some((worktree) => worktree.path === cwd)) {
-    return { ...context, cwd, currentWorktreePath: cwd };
+    return { ...context, cwd, currentBranch: context.worktrees.find((worktree) => worktree.path === cwd)?.branch ?? null, currentWorktreePath: cwd };
   }
   const moved = move?.cwd === cwd ? move : null;
   if (moved && context?.worktrees && context.project.key === moved.project.key) {
     return {
       ...context,
       cwd,
+      currentBranch: moved.branch,
       worktrees: [...context.worktrees, { path: cwd, branch: moved.branch, isMain: false }],
       currentWorktreePath: cwd,
     };
@@ -242,6 +245,7 @@ export function newSessionContextKey(context: NewSessionContext | null): string 
     context.project.root,
     context.project.alias ?? null,
     context.currentWorktreePath,
+    context.currentBranch ?? null,
     context.worktrees?.map((worktree) => [worktree.path, worktree.branch, worktree.isMain]) ?? null,
     context.projects.map((project) => [project.key, project.root, project.alias ?? null]),
   ]);

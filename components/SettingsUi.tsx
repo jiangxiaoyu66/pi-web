@@ -176,19 +176,23 @@ export function ConfigSidebarGroupSwitch({
   loading?: boolean;
   /** The id of the visible text that says why the switch is disabled. */
   describedBy?: string;
-  onChange: (enabled: boolean) => void;
+  /** Omit for a non-interactive reflection of the group's state. */
+  onChange?: (enabled: boolean) => void;
 }) {
+  const groupChecked = checked ?? (total > 0 && enabled === total);
+  const state = !groupChecked && enabled > 0 && enabled < total ? "mixed" : groupChecked;
   return (
     <span className="config-sidebar-group-switch">
       <span className="config-sidebar-group-count">{enabled}/{total}</span>
-      <ConfigSwitch
-        checked={checked ?? (total > 0 && enabled === total)}
-        disabled={disabled}
-        loading={loading}
-        label={label}
-        describedBy={describedBy}
-        onChange={onChange}
-      />
+      {onChange ? <button type="button" className={`config-switch${loading ? " is-loading" : ""}`}
+        role="checkbox" aria-checked={state} aria-busy={loading || undefined} disabled={disabled || loading}
+        aria-label={label} aria-describedby={describedBy} title={label}
+        onClick={() => onChange(!groupChecked)}>
+        <span className="config-switch-knob" aria-hidden="true" />
+      </button> : <span className="config-switch" role="checkbox" aria-checked={state} aria-readonly="true" aria-disabled="true"
+        aria-label={label} aria-describedby={describedBy} title={label}>
+        <span className="config-switch-knob" aria-hidden="true" />
+      </span>}
     </span>
   );
 }

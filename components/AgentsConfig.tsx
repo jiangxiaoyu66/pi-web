@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { ProjectTrustStatus, SubagentProfilesResponse, SubagentSettingsResponse } from "@/lib/api-types";
@@ -28,7 +28,7 @@ import {
   ConfigSaveTarget,
   ConfigScopeTag,
   ConfigSidebar,
-  ConfigSidebarGroupLabel,
+  ConfigSidebarGroupStatus,
   ConfigSidebarItem,
   ConfigSidebarList,
   ConfigSidebarText,
@@ -36,7 +36,10 @@ import {
   ConfigStatusDot,
   ConfigSwitch,
 } from "./SettingsUi";
+import { AgentProfileTree } from "./AgentProfileTree";
 import { ModelSelector } from "./ModelSelector";
+import { RoleSettingsTabs } from "./miro/RoleSettingsTabs";
+import { AgentRoleResources } from "./miro/AgentRoleResources";
 import { projectTrustReloadKey } from "./settings-ui-helpers";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 
@@ -188,6 +191,8 @@ export function AgentsConfig({
   const [mode, setMode] = useState<EditorMode>("view");
   const [targetScope, setTargetScope] = useState<SubagentWritableScope>("global");
   const [loading, setLoading] = useState(true);
+  const writeBusy = useRef(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -330,6 +335,8 @@ export function AgentsConfig({
   };
 
   const save = async () => {
+    if (writeBusy.current) return;
+    writeBusy.current = true;
     setSaving(true);
     setError(null);
     setSavedOk(false);
@@ -337,7 +344,7 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: targetScope, profile: draft }),
+        body: JSON.stringify({ cwd, scope: targetScope, profile: { ...draft, skills: draft.skills ?? null, extensions: draft.extensions ?? null } }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
@@ -347,6 +354,7 @@ export function AgentsConfig({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      writeBusy.current = false;
       setSaving(false);
     }
   };
@@ -354,6 +362,8 @@ export function AgentsConfig({
   const remove = async () => {
     if (!selected || !isWritableScope(selected.scope)) return;
     if (!window.confirm(t("agents.deleteConfirm", { name: selected.displayName }))) return;
+    if (writeBusy.current) return;
+    writeBusy.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -367,6 +377,7 @@ export function AgentsConfig({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      writeBusy.current = false;
       setSaving(false);
     }
   };
@@ -403,19 +414,20 @@ export function AgentsConfig({
   // As `buildSubagentPromptPlan()` decides: no tools, skills or extensions.
   const chatOnlyDraft = draft.tools.length === 0 && !draft.loadSkills && !draft.loadExtensions;
 
-  const toggleEnabled = async (enabled: boolean) => {
+  const toggleEnabled = async (enabled: boolean, setting?: 'inheritInProjects') => {
     if (creating) {
       update("enabled", enabled);
       return;
     }
-    if (!selected || !isTogglableScope(selected.scope)) return;
+    if (!selected || !isTogglableScope(selected.scope) || writeBusy.current) return;
+    writeBusy.current = true;
     setToggling(true);
     setError(null);
     try {
       const response = await fetch("/api/subagents/profiles", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name, enabled }),
+        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name, enabled, setting }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
@@ -425,6 +437,31 @@ export function AgentsConfig({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      writeBusy.current = false;
+      setToggling(false);
+    }
+  };
+
+  const toggleGroup = async (items: SubagentProfile[], enabled: boolean) => {
+    if (writeBusy.current) return;
+    writeBusy.current = true;
+    setToggling(true);
+    setGroupError(null);
+    try {
+      const response = await fetch("/api/subagents/profiles", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, enabled, profiles: items.map(({ scope, name }) => ({ scope, name })) }),
+      });
+      const data = await readJsonOrThrow<{ results: { ok: boolean; name: string; error?: string; profile?: SubagentProfile }[] }>(response);
+      const saved = data.results.flatMap((result) => result.profile ? [result.profile] : []);
+      setProfiles((current) => current.map((profile) => saved.find((item) => profileKey(item) === profileKey(profile)) ?? profile));
+      const active = saved.find((item) => profileKey(item) === selectedKey);
+      if (active) setDraft((current) => ({ ...current, enabled: active.enabled }));
+      setGroupError(data.results.filter((result) => !result.ok).map((result) => `${result.name}: ${result.error}`).join("; ") || null);
+    } catch (cause) {
+      setGroupError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      writeBusy.current = false;
       setToggling(false);
     }
   };
@@ -522,13 +559,7 @@ export function AgentsConfig({
           <ConfigSidebarList>
               {loading ? (
                 <div style={{ padding: 10, color: "var(--text-dim)", fontSize: 12 }}>{t("agents.loading")}</div>
-              ) : (["project", "global", "workspace", "builtin"] as const).map((scope) => {
-                const scopedProfiles = profiles.filter((profile) => profile.scope === scope);
-                if (scopedProfiles.length === 0) return null;
-                return (
-                  <div key={scope} className="config-sidebar-group">
-                    <ConfigSidebarGroupLabel>{t(`agents.scope.${scope}`)}</ConfigSidebarGroupLabel>
-                    {scopedProfiles.map((profile) => {
+              ) : <AgentProfileTree profiles={profiles} selected={selected} busy={saving || toggling} onToggle={(items, enabled) => void toggleGroup(items, enabled)} renderProfile={(profile) => {
                       const overridden = isSubagentProfileOverridden(profile, profiles);
                       return (
                         <ConfigSidebarItem
@@ -541,10 +572,8 @@ export function AgentsConfig({
                           {overridden && <span className="agents-overridden-label">{t("agents.overridden")}</span>}
                         </ConfigSidebarItem>
                       );
-                    })}
-                  </div>
-                );
-              })}
+                    }} />}
+            <ConfigSidebarGroupStatus error={groupError} />
           </ConfigSidebarList>
           <ConfigListAction
                 active={creating}
@@ -589,6 +618,7 @@ export function AgentsConfig({
                     <ConfigDetailActions>
                       {selected && (mode === "view" || mode === "edit") && <ConfigButton size="small" onClick={beginDuplicate} disabled={saving || toggling}>{t("agents.duplicate")}</ConfigButton>}
                       {selected && isWritableScope(selected.scope) && mode === "edit" && <ConfigButton variant="danger" size="small" onClick={() => void remove()} disabled={saving || toggling}>{t("agents.delete")}</ConfigButton>}
+                      {selected?.scope === 'builtin' && !creating && <label>受信任项目默认继承 <ConfigSwitch checked={!!selected.inheritInProjects} disabled={switchDisabled} label="受信任项目默认继承" onChange={(checked) => void toggleEnabled(checked, 'inheritInProjects')} /></label>}
                       <ConfigSwitch checked={draft.enabled} disabled={switchDisabled} label={draft.enabled ? t("agents.disable") : t("agents.enable")} onChange={(checked) => void toggleEnabled(checked)} />
                     </ConfigDetailActions>
                   </ConfigDetailHeader>
@@ -610,10 +640,12 @@ export function AgentsConfig({
                   <Field label={t("agents.description")}>
                     <input aria-label={t("agents.description")} value={draft.description} disabled={disabled} onChange={(event) => update("description", event.target.value)} style={controlStyle} />
                   </Field>
+                  <RoleSettingsTabs disabled={disabled} panels={{ prompt: <>
                   <Field label={t("agents.prompt")}>
                     <textarea className="agents-system-prompt" aria-label={t("agents.prompt")} value={draft.systemPrompt} disabled={disabled} onChange={(event) => update("systemPrompt", event.target.value)} style={{ ...controlStyle, height: 195, minHeight: 195, maxHeight: "60vh", padding: 9, overflow: "auto", resize: disabled ? "none" : "vertical", lineHeight: 1.5 }} />
                   </Field>
 
+                  </>, model: <>
                   <Field label={t("agents.tools")}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}>
                       {/* `powershell` gets a switch only when the profile names it, so it can be turned off. */}
@@ -621,39 +653,6 @@ export function AgentsConfig({
                         <Toggle key={tool} label={tool} disabled={disabled} checked={draft.tools.includes(tool)} onChange={(checked) => update("tools", checked ? [...draft.tools, tool] : draft.tools.filter((item) => item !== tool))} />
                       ))}
                     </div>
-                  </Field>
-
-                  <Field label={t("agents.resources")}>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 20px" }}>
-                      <Toggle label={t("agents.loadSkills")} disabled={disabled} checked={draft.loadSkills} onChange={(checked) => update("loadSkills", checked)} />
-                      <Toggle label={t("agents.loadExtensions")} disabled={disabled} checked={draft.loadExtensions} onChange={(checked) => update("loadExtensions", checked)} />
-                      {/* A chat-only child cannot start with MCP on; the switch still turns it off. */}
-                      <Toggle label={t("agents.mcp")} disabled={disabled || (chatOnlyDraft && draft.mcp !== "on")} checked={draft.mcp === "on"} onChange={(checked) => update("mcp", checked ? "on" : "off")} />
-                    </div>
-                    {/* `skills:` and `extensions:` lists are edited in the profile file; show what they load. */}
-                    {draft.loadSkills && draft.skills !== undefined && (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                        {draft.skills.length > 0
-                          ? t("agents.skillsOnly", { skills: draft.skills.join(", ") })
-                          : t("agents.skillsNone")}
-                      </span>
-                    )}
-                    {draft.loadExtensions && draft.extensions !== undefined && (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                        {draft.extensions.length > 0
-                          ? t("agents.extensionsOnly", { extensions: draft.extensions.join(", ") })
-                          : t("agents.extensionsNone")}
-                      </span>
-                    )}
-                    {!disabled && chatOnlyDraft ? (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4 }}>
-                        {t("agents.mcpChatOnly")}
-                      </span>
-                    ) : draft.mcp === "on" && (
-                      <span style={{ color: "var(--text-dim)", fontSize: 11, lineHeight: 1.4 }}>
-                        {t("agents.mcpHint")}
-                      </span>
-                    )}
                   </Field>
 
                   <Field label={t("agents.codemode")}>
@@ -705,6 +704,16 @@ export function AgentsConfig({
                     </Field>
                   </div>
 
+                  </>, skills: <>
+                    <Toggle label={t("agents.loadSkills")} disabled={disabled} checked={draft.loadSkills} onChange={checked => update("loadSkills", checked)} />
+                    <AgentRoleResources key={`skills:${creating ? targetScope : selectedKey}`} kind="skills" cwd={cwd} project={creating ? targetScope === "project" : selected?.scope === "project" || selected?.scope === "workspace"} enabled={draft.loadSkills} value={draft.skills} onChange={value => update("skills", value)} />
+                  </>, extensions: <>
+                    <Toggle label={t("agents.loadExtensions")} disabled={disabled} checked={draft.loadExtensions} onChange={checked => update("loadExtensions", checked)} />
+                    <AgentRoleResources key={`extensions:${creating ? targetScope : selectedKey}`} kind="extensions" cwd={cwd} project={creating ? targetScope === "project" : selected?.scope === "project" || selected?.scope === "workspace"} enabled={draft.loadExtensions} value={draft.extensions} onChange={value => update("extensions", value)} />
+                  </>, mcp: <>
+                    <Toggle label={t("agents.mcp")} disabled={disabled || (chatOnlyDraft && draft.mcp !== "on")} checked={draft.mcp === "on"} onChange={checked => update("mcp", checked ? "on" : "off")} />
+                    <span>{chatOnlyDraft ? t("agents.mcpChatOnly") : draft.mcp === "on" ? t("agents.mcpHint") : null}</span>
+                  </> }} />
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 20px" }}>
                     <Toggle label={t("agents.inheritContext")} disabled={disabled} checked={draft.inheritContext} onChange={(checked) => update("inheritContext", checked)} />
                     <Toggle label={t("agents.background")} disabled={disabled} checked={draft.runInBackground} onChange={(checked) => update("runInBackground", checked)} />

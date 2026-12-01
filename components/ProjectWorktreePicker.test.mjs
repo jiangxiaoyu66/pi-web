@@ -64,6 +64,19 @@ test("inline: the project's name and the branch as text, no path and no notes", 
   assert.doesNotMatch(render({ homeDir: "/home/me" }) + render({ layout: "row" }), /project-picker-name|<svg width="12"/);
 });
 
+test("inline branch display does not grant switching; no branch stays hidden", () => {
+  const subdir = { ...context, cwd: context.cwd + "/src", worktrees: null, currentWorktreePath: null, currentBranch: "feature/x" };
+  for (const mobile of [false, true]) {
+    const html = render({ layout: "inline", context: subdir, mobile });
+    assert.match(html, /<span class="project-picker-button" title="feature\/x">/);
+    assert.match(html, /<span>feature\/x<\/span>/);
+    assert.equal((html.match(/aria-haspopup="menu"/g) ?? []).length, 1);
+    assert.doesNotMatch(render({ layout: "inline", context: { ...subdir, currentBranch: null }, mobile }), /project-picker-path/);
+    assert.doesNotMatch(render({ layout: "inline", context: { ...context, currentBranch: null }, mobile }), /project-picker-path/);
+    assert.doesNotMatch(render({ context: subdir, mobile }), /feature\/x/);
+  }
+});
+
 test("row: the files' boxes below the sessions, side by side, with everything the stacked ones have", () => {
   const activity = new Map([["lib-key", { running: 1, unread: 0 }]]);
   const hint = { label: "Open repo root", title: "Open the repository root to manage worktrees." };

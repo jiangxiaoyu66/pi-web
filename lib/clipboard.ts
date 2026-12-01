@@ -9,7 +9,8 @@ export function copyText(text: string): Promise<void> {
     ta.value = text;
     ta.style.position = "fixed";
     ta.style.opacity = "0";
-    document.body.appendChild(ta);
+    // Outside a modal dialog the document is inert and selection can fail.
+    (activeElement?.closest('dialog[open]') ?? document.body).appendChild(ta);
     ta.select();
     // `execCommand` answers whether the copy happened: a page that is not a
     // secure context has no `navigator.clipboard`, and the browser can still

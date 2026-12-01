@@ -611,8 +611,9 @@ export function SidebarMenu({
   anchorRef.current = anchor;
 
   useEffect(() => {
-    setPortalTarget(document.body);
-  }, []);
+    // The body is inert behind a native modal. Keep an opener's menu in its dialog.
+    setPortalTarget(returnFocusTo?.closest<HTMLDialogElement>('dialog[open]') ?? document.body);
+  }, [returnFocusTo]);
 
   const visible = open && portalTarget !== null && (sheet || anchor !== null);
   const custom = hasCustomMenuBody(children);

@@ -176,7 +176,7 @@ test("a fresh folder is trusted and written in one step, only when asked to", as
   assert.deepEqual(body.project.trust, body.trust, "the overview reads the new trust");
   assert.equal(body.project.trustFolder, undefined, "and offers the step no more");
   assert.deepEqual(await trustFile(), { [trusted]: true, [fresh]: true });
-  assert.deepEqual((await readJson(projectPath(fresh))).mcpServers, { lint: { command: "npx", args: ["-y", "@scope/lint-mcp"] } });
+  assert.deepEqual((await readJson(projectPath(fresh))).mcpServers, { lint: { command: "npx", args: ["-y", "@scope/lint-mcp"], enabled: false } });
 });
 
 test("a fresh folder that gained resources since the panel offered the step is not trusted", async () => {
@@ -310,6 +310,7 @@ test("a pasted literal secret read from a host variable instead may go to the pr
   assert.deepEqual((await readJson(projectPath(trusted))).mcpServers.api, {
     url: "https://api.example.com/mcp",
     headers: { Authorization: "Bearer ${PI_WEB_ADD_TEST_API_TOKEN}" },
+    enabled: false,
   });
   assert.ok(!(await readFile(projectPath(trusted), "utf8")).includes("sk-live"), "the secret never reaches the project file");
 });

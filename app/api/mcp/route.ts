@@ -223,7 +223,7 @@ async function switchServer(
   if (target instanceof Refusal) return target.response();
   try {
     const { value: [outcome], path } = await setMcpServersEnabled(
-      target,
+      target.scope === 'project' ? { ...target, projectOnlyAgentDir: agentDir } : target,
       [server.name],
       enabled,
       enabled ? webPasswordRefusal(internals) : undefined,
@@ -272,7 +272,7 @@ async function switchServerInProject(
   project: Project | undefined,
   internals: PiSdkInternals,
   name: string,
-  enabled: boolean,
+  enabled: boolean | null,
 ) {
   const target = writeTarget("project", project, agentDir);
   if (target instanceof Refusal) return target.response();
@@ -285,11 +285,11 @@ async function switchServerInProject(
   }
   const global = readMcpServerConfig({ agentDir, internals, scope: "global", name });
   if (typeof global === "string") return refusal(409, "server-invalid", global, { name });
-  if (enabled && findWebPasswordField(global.config, internals)) {
+  if ((enabled ?? global.config.enabled !== false) && findWebPasswordField(global.config, internals)) {
     return refusal(409, "web-password", `"${name}" references PI_WEB_PASSWORD, so Pi Web does not turn it on`, { name });
   }
   try {
-    const { value: outcome, path } = await setMcpServerEnabledInProject(target, name, enabled);
+    const { value: outcome, path } = await setMcpServerEnabledInProject({ ...target, projectOnlyAgentDir: agentDir }, name, enabled);
     const refused = outcomeRefusal(outcome, path);
     if (refused) return refused.response();
   } catch (error) {
@@ -531,7 +531,8 @@ async function addServer(
   }
   const prepared = prepareMcpAdd(request, { takenNames: namesInFile(agentDir, project, scope, internals), internals });
   if (!prepared.ok) return addRefusal(prepared).response();
-  const { name, entry } = prepared;
+  const { name } = prepared;
+  const entry = scope === "project" ? { ...prepared.entry, enabled: false } : prepared.entry;
 
   if (trustFolder && project) {
     const target = { scope: "project" as const, cwd: project.cwd, allowedRoots: project.allowedRoots };
@@ -641,8 +642,8 @@ export async function POST(req: Request) {
       }
       case "set-in-project": {
         const name = readName(body.name);
-        if (name === undefined || typeof body.enabled !== "boolean") {
-          return refusal(400, "invalid-request", "name must name a global server, and enabled be a boolean");
+        if (name === undefined || (typeof body.enabled !== "boolean" && body.enabled !== null)) {
+          return refusal(400, "invalid-request", "name must name a global server, and enabled be a boolean or null");
         }
         return await switchServerInProject(agentDir, project, internals, name, body.enabled);
       }

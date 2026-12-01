@@ -135,10 +135,12 @@ test("with a project, its group comes first and every row names its state", () =
   const markup = decode(html);
   assert.ok(markup.indexOf(">project<") < markup.indexOf(">global<"));
   // Each heading holds its n/m count and the group switch, on only while every server is.
-  assert.match(markup, /<span class="config-sidebar-group-count">1\/2<\/span><button type="button" role="switch" aria-checked="false" aria-label="Turn on every global server"/);
+  assert.match(markup, /<span class="config-sidebar-group-count">1\/2<\/span><button[^>]* role="checkbox" aria-checked="mixed" aria-label="Turn on every global server"/);
   // The untrusted project's switch waits for trust, pointing at the notice that says so.
   const projectSwitch = markup.match(/<span class="config-sidebar-group-count">2\/2<\/span>(<button[^>]*>)/)?.[1];
-  assert.match(projectSwitch, /aria-checked="true" aria-label="Turn off every project server" aria-describedby="([^"]+)"[^>]*disabled=""/);
+  assert.match(projectSwitch, /role="checkbox"/);
+  assert.match(projectSwitch, /disabled=""/);
+  assert.match(projectSwitch, /aria-checked="true"[^>]*aria-label="Turn off every project server" aria-describedby="([^"]+)"/);
   const noticeId = projectSwitch.match(/aria-describedby="([^"]+)"/)[1];
   assert.match(markup, new RegExp(`<div id="${noticeId}" role="status" class="config-notice">This project is not trusted`));
   // The project is not trusted, so its entry does not connect and the global one is not replaced.
@@ -902,7 +904,7 @@ test("while a change is on its way every control waits, and the one in use says 
   assert.match(controls.remove[0], /disabled=""/);
   assert.match(controls.toggle, /disabled=""/);
   assert.match(decode(removing), /<button type="button" disabled="" class="config-button config-button-secondary config-button-default">Refresh<\/button>/);
-  for (const match of decode(removing).matchAll(/<button type="button" role="switch"[^>]*>/g)) assert.match(match[0], /disabled=""/);
+  for (const match of decode(removing).matchAll(/<button[^>]* role="(?:switch|checkbox)"[^>]*>/g)) assert.match(match[0], /disabled=""/);
 
   const switching = detailControls(writeView({ view: { busy: "switch:global\0docs" } }));
   assert.match(switching.toggle, /aria-busy="true"/);
@@ -910,7 +912,7 @@ test("while a change is on its way every control waits, and the one in use says 
   // A load on its way holds the controls too, so a click acts on the listing shown.
   assert.match(detailControls(writeView({ view: { refreshing: true } })).toggle, /disabled=""/);
   // The group switch shows its own wait (on: the one server off references PI_WEB_PASSWORD).
-  assert.match(decode(writeView({ view: { busy: "group:global" } })), /<span class="config-sidebar-group-count">1\/2<\/span><button type="button" role="switch" aria-checked="true" aria-busy="true"/);
+  assert.match(decode(writeView({ view: { busy: "group:global" } })), /<span class="config-sidebar-group-count">1\/2<\/span><button[^>]* role="checkbox" aria-checked="true" aria-busy="true"/);
 });
 
 test("a failed change is said in the server's pane with its reason, and a timeout as possibly landed", () => {
@@ -974,11 +976,14 @@ test("a group holding a server the switch never turns on can still be switched o
   const asked = [];
   const heading = ConfigSidebarGroupSwitch({ enabled: 1, total: 2, checked: true, label: "x", onChange: (next) => asked.push(next) });
   const toggle = heading.props.children[1];
-  assert.equal(toggle.props.checked, true);
-  toggle.type(toggle.props).props.onClick();
+  assert.equal(toggle.props['aria-checked'], true);
+  toggle.props.onClick();
   assert.deepEqual(asked, [false]);
-  // Without `checked` it keeps the Skills and Plugins rule.
-  assert.equal(ConfigSidebarGroupSwitch({ enabled: 1, total: 2, label: "x", onChange() {} }).props.children[1].props.checked, false);
+  // Without `checked`, a partial group renders mixed and completes on click.
+  const partial = ConfigSidebarGroupSwitch({ enabled: 1, total: 2, label: "x", onChange: next => asked.push(next) }).props.children[1];
+  assert.equal(partial.props['aria-checked'], 'mixed');
+  partial.props.onClick();
+  assert.deepEqual(asked, [false, true]);
 });
 
 test("an entry that is not an object can be removed but not switched, and says so", () => {

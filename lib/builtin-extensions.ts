@@ -400,17 +400,21 @@ function createMcpBuiltins(
   options: {
     agentDir: string;
     codemodeAvailable: () => boolean;
+    mcpServers?: readonly string[];
     mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
     gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
   },
 ): PiWebBuiltinExtensions {
   const gate = options.gate ?? ((_name, factory) => factory);
+  const allowedServers = options.mcpServers === undefined ? undefined : new Set(options.mcpServers);
   const mcpHost = mcp.available
     ? new McpHost({
         ...options.mcpHost,
         agentDir: options.agentDir,
         internals: mcp.internals,
+        projectOptIn: true,
         codemodeAvailable: options.codemodeAvailable,
+        ...(allowedServers ? { allowsServer: (name: string) => allowedServers.has(name) } : {}),
       })
     : undefined;
   const extensions = [
@@ -476,12 +480,14 @@ export async function createSubagentMcpExtensions(options: {
   cwd: string;
   projectTrusted: () => boolean;
   codemode: boolean;
+  mcpServers?: readonly string[];
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
 }): Promise<PiWebBuiltinExtensions> {
   return createMcpBuiltins(await loadMcpRuntime(), {
     agentDir: options.agentDir,
     codemodeAvailable: () => options.codemode,
+    mcpServers: options.mcpServers,
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
     gate: (name, factory) => async (pi) => {
       const switches = await readBuiltinExtensionSwitches({

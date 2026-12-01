@@ -19,16 +19,32 @@ type Menu = {
 };
 
 /** Presentation-only categories. No MCP configuration or runtime actions enter here. */
-export function McpCategoryList({ scope, cwd, servers, selected, renderServer }: {
+export function McpCategoryList(props: {
+  scope: McpScope; cwd?: string; servers: McpServerInfo[]; selected: string | null;
+  renderServer: (server: McpServerInfo) => ReactNode;
+}) {
+  return <CategoryList {...props} categoryState={useMcpCategories()} serverKey={mcpServerKey} />;
+}
+
+/** Shared display-only list; callers retain all resource actions and selection. */
+export function CategoryList<T extends { name: string }>({ scope, cwd, servers, selected, renderServer, categoryState, serverKey, isGroupable = () => true, displayName = (server) => server.name, scopeName, uncategorizedName, hideEmptyCategories = false }: {
   scope: McpScope;
   cwd?: string;
-  servers: McpServerInfo[];
+  servers: T[];
   selected: string | null;
-  renderServer: (server: McpServerInfo) => ReactNode;
+  renderServer: (server: T) => ReactNode;
+  categoryState: ReturnType<typeof useMcpCategories>;
+  serverKey: (server: T) => string;
+  isGroupable?: (server: T) => boolean;
+  displayName?: (server: T) => string;
+  scopeName?: string;
+  uncategorizedName?: string;
+  hideEmptyCategories?: boolean;
 }) {
   const { t } = useI18n();
   const sheet = useIsMobile();
-  const { preferences, apply, ready, loading, saving: pending, error: storeError, refresh, migrationBlocked, skipBrowserMigration } = useMcpCategories();
+  const { preferences, apply, ready, loading, saving: pending, error: storeError, refresh, migrationBlocked, skipBrowserMigration } = categoryState;
+  const uncategorized = uncategorizedName ?? t("mcp.categories.uncategorized");
   const bucketKey = getMcpCategoryBucketKey(scope, cwd);
   const bucket = preferences.buckets[bucketKey] ?? EMPTY_BUCKET;
   const categories = bucket?.categories ?? [];
@@ -43,7 +59,7 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
   const root = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const selectedServer = servers.find((server) => mcpServerKey(server) === selected);
+  const selectedServer = servers.find((server) => serverKey(server) === selected);
   const selectedCategory = selectedServer ? categoryForServer(bucket, selectedServer.name) ?? "" : null;
   useEffect(() => {
     if (!ready) return;
@@ -59,7 +75,9 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
   const shown = menu && (menu.serverName === undefined || servers.some((server) => server.name === menu.serverName))
     && (menu.id === undefined || categories.some((category) => category.id === menu.id)) ? menu : null;
   const menuCategory = categories.find((category) => category.id === shown?.id);
-  const scopeName = t(scope === "project" ? "skills.scope.project" : "skills.scope.global");
+  const scopeLabel = scopeName ?? t(scope === "project" ? "skills.scope.project" : "skills.scope.global");
+  const movingServer = shown?.mode === "move" ? servers.find(server => server.name === shown.serverName) : undefined;
+  const movingName = movingServer ? revealHiddenCharacters(displayName(movingServer)) : "";
   const open = (button: HTMLButtonElement, mode: Menu["mode"], values: { id?: string; serverName?: string } = {}) => {
     setError("");
     setDraft(categories.find((category) => category.id === values.id)?.name ?? "");
@@ -91,8 +109,8 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
     }
   };
   const items: SidebarMenuItem[] = shown?.mode === "move" ? [
-    { type: "header", id: "move-label", label: t("mcp.categories.move", { name: revealHiddenCharacters(shown.serverName!) }) },
-    ...[{ id: "", name: t("mcp.categories.uncategorized") }, ...categories].map((category): SidebarMenuItem => ({
+    { type: "header", id: "move-label", label: t("mcp.categories.move", { name: movingName }) },
+    ...[{ id: "", name: uncategorized }, ...categories].map((category): SidebarMenuItem => ({
       type: "item", id: category.id || "uncategorized", label: revealHiddenCharacters(category.name),
       checked: categoryForServer(bucket, shown.serverName!) === (category.id || null),
       onSelect: (event) => { event.keepOpen(); change({ type: "move", bucketKey, serverName: shown.serverName!, categoryId: category.id || null }); },
@@ -111,10 +129,10 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
   const formTitle = shown?.mode === "skip-migration" ? t("mcp.categories.skipMigration")
     : shown?.mode === "rename" ? t("mcp.categories.rename") : shown?.mode === "delete" ? t("mcp.categories.delete") : t("mcp.categories.create");
   const form = shown && ["create", "rename", "delete", "skip-migration"].includes(shown.mode);
-  const sections = [...categories, { id: "", name: t("mcp.categories.uncategorized") }];
+  const sections = [...categories, { id: "", name: uncategorized }];
   return <div className="mcp-category-list" ref={root}>
-    {scope === "global" && loading && <div role="status" className="mcp-category-note">{t("mcp.categories.loading")}</div>}
-    {scope === "global" && storeError && <div role="alert" className="mcp-category-note">
+    {loading && <div role="status" className="mcp-category-note">{t("mcp.categories.loading")}</div>}
+    {storeError && <div role="alert" className="mcp-category-note">
       {t(storeError === "migration-marker" ? "mcp.categories.migrationMarker" : "mcp.categories.unsaved")} <span>{storeError}</span>{" "}
       <button type="button" disabled={loading || pending || saving} onClick={() => void refresh()}>{t("i18n.refresh")}</button>
       {migrationBlocked && <>
@@ -123,8 +141,8 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
       </>}
     </div>}
     {sections.map((category, index) => {
-      const members = servers.filter((server) => (categoryForServer(bucket, server.name) ?? "") === category.id);
-      if (!category.id && members.length === 0) return null;
+      const members = servers.filter((server) => isGroupable(server) && (categoryForServer(bucket, server.name) ?? "") === category.id);
+      if ((!category.id || hideEmptyCategories) && members.length === 0) return null;
       const isCollapsed = collapsed.has(category.id);
       // DOM linkage need not URI-encode untrusted JSON/MCP names. Validation
       // rejects lone surrogates; this also keeps rendering total as a backstop.
@@ -132,7 +150,7 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
       const name = revealHiddenCharacters(category.name);
       return <div key={category.id} className="mcp-category-section" data-category-id={category.id}>
         <div className="mcp-category-heading">
-          <button type="button" disabled={!ready} aria-disabled={disabled} className="mcp-category-title" aria-expanded={!isCollapsed} aria-controls={contentId} title={name}
+          <button type="button" disabled={!ready} aria-disabled={disabled} className="mcp-category-title" aria-expanded={!isCollapsed} aria-controls={contentId} title={category.name} aria-label={category.name}
             onClick={(event) => {
               if (disabled) return;
               if (!isCollapsed && document.getElementById(contentId)?.contains(document.activeElement)) event.currentTarget.focus();
@@ -148,15 +166,16 @@ export function McpCategoryList({ scope, cwd, servers, selected, renderServer }:
           {members.map((server) => <div key={server.name} className="mcp-category-server">
             {renderServer(server)}
             <button type="button" disabled={disabled} className="mcp-category-menu" data-mcp-category-move={encodeURIComponent(JSON.stringify(server.name))} aria-haspopup="menu"
-              aria-label={t("mcp.categories.move", { name: revealHiddenCharacters(server.name) })}
+              aria-label={t("mcp.categories.move", { name: revealHiddenCharacters(displayName(server)) })}
               onClick={(event) => open(event.currentTarget, "move", { serverName: server.name })}>⋯</button>
           </div>)}
         </div>
       </div>;
     })}
-    <button type="button" disabled={disabled} className="mcp-category-add" ref={addButton} aria-label={t("mcp.categories.createIn", { scope: scopeName })}
+    {servers.filter((server) => !isGroupable(server)).map((server) => <div key={server.name}>{renderServer(server)}</div>)}
+    <button type="button" disabled={disabled} className="mcp-category-add" ref={addButton} aria-label={t("mcp.categories.createIn", { scope: scopeLabel })}
       onClick={(event) => open(event.currentTarget, "create")}>＋ {t("mcp.categories.create")}</button>
-    {shown && <SidebarMenu open layer="settings" anchor={shown.anchor} sheet={sheet} ariaLabel={form ? formTitle : shown.mode === "move" ? t("mcp.categories.move", { name: revealHiddenCharacters(shown.serverName!) }) : t("mcp.categories.actions", { name: revealHiddenCharacters(menuCategory?.name ?? "") })}
+    {shown && <SidebarMenu open layer="settings" anchor={shown.anchor} sheet={sheet} ariaLabel={form ? formTitle : shown.mode === "move" ? t("mcp.categories.move", { name: movingName }) : t("mcp.categories.actions", { name: revealHiddenCharacters(menuCategory?.name ?? "") })}
       title={form ? formTitle : undefined} cancelLabel={t("sidebar.cancel")} returnFocusTo={shown.opener} onClose={() => setMenu(null)}
       items={form ? undefined : items} focusKey={shown.mode} width={280}>
       {form ? <form className="mcp-category-form" onSubmit={(event) => {

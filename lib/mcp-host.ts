@@ -1010,8 +1010,13 @@ class HostInstance {
     if (loaded.errors.length > CONFIG_ERRORS_LOGGED_PER_SYNC) {
       logConfigErrorOnce(`${loaded.errors.length - CONFIG_ERRORS_LOGGED_PER_SYNC} more errors in mcp.json are not logged`);
     }
+    const activated = this.options.projectOptIn
+      ? new Set(projectReadable ? untrustedProjectServerEntries(ctx.cwd).flatMap(([name, value]) =>
+        isRecord(value) && value.enabled === true ? [name] : []) : [])
+      : undefined;
     for (const entry of loaded.servers) {
-      if (entry.config.enabled === false) continue;
+      if (entry.config.enabled === false || !this.options.allowsServer(entry.name)) continue;
+      if (activated && (!activated.has(entry.name) || (entry.scope !== "project" && entry.override !== projectPath))) continue;
       // A global server a project override changes (pi 1.0.1) is the override's: Settings lists
       // it as the project entry, with the global entry's config and the override's keys.
       const override = entry.override;
@@ -1166,6 +1171,9 @@ export interface McpHostOptions {
    * reported as `not-trusted`.
    */
   mayReadProjectConfig?: (cwd: string) => boolean;
+  /** Additional per-session restriction, after project policy. */
+  allowsServer?: (name: string) => boolean;
+  projectOptIn?: boolean;
   idleMs?: number;
   promptWaitMs?: number;
   /** How long an unregister waits for the extension to open the connection it will close. */
@@ -1186,7 +1194,9 @@ export class McpHost {
       idleMs: resolveMcpIdleMs(),
       promptWaitMs: PROMPT_WAIT_MS,
       replaceWaitMs: REPLACE_WAIT_MS,
+      projectOptIn: false,
       ...options,
+      allowsServer: options.allowsServer ?? (() => true),
       mayReadProjectConfig: options.mayReadProjectConfig ?? ((cwd) => mayReadProjectConfigNow(cwd, options.agentDir)),
     };
   }

@@ -48,8 +48,10 @@ test("initial selection opens every ancestor and renders supplied rows", () => {
 
 test("all nested switches have descriptive labels, counts and busy locking", () => {
   const html = render({ selectedFilePath: skills[0].filePath, busy: true });
-  assert.equal((html.match(/role="switch"/g) ?? []).length, 3);
-  assert.equal((html.match(/disabled=""/g) ?? []).length, 3);
+  const switches = html.match(/<button[^>]*role="checkbox"[^>]*>/g) ?? [];
+  assert.equal(switches.length, 3);
+  for (const control of switches) assert.match(control, /disabled=""/);
+  assert.ok(switches.some(control => control.includes('aria-checked="mixed"')));
   assert.match(html, /Show every skill in category in the model prompt/);
   assert.match(html, /aria-describedby=/);
   assert.match(html, /Controls automatic invocation/);

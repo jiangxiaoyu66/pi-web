@@ -110,6 +110,8 @@ import { OpenInEditorButton } from "./OpenInEditor";
 import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
 import { SessionSearch } from "./SessionSearch";
 import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
+import dynamic from "next/dynamic";
+const ProjectCapabilitiesDialog = dynamic(() => import("./miro/ProjectCapabilitiesDialog"));
 import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
 import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
 import {
@@ -219,6 +221,8 @@ export interface SelectSessionOptions {
 }
 
 interface Props {
+  settingsCwd?: string | null;
+  onCapabilitySettings: (section: "skills" | "mcp" | "plugins" | "agents") => void;
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => void;
   /** A side chat's search hit: its parent opens, then the side chat's tab. */
@@ -527,7 +531,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
   return { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align };
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
@@ -657,6 +661,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [renamingRootId, setRenamingRootId] = useState<string | null>(null);
   const [renamingProjectKey, setRenamingProjectKey] = useState<string | null>(null);
   const [confirmDeleteRootId, setConfirmDeleteRootId] = useState<string | null>(null);
+  const [capProject, setCapProject] = useState<SidebarProject | null>(null);
   const [menu, setMenu] = useState<SidebarMenuState | null>(null);
   // A row the main tree should scroll to (a fork's new row); see
   // SessionTreeReveal. Held until the tree says it is done with it.
@@ -1685,6 +1690,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return {
       cwd: selectedCwd,
       project: withProjectAlias(selectedProject, projectNames),
+      // Only a listing for this cwd can supply display metadata. Never use
+      // the main-checkout fallback from a previous directory's listing.
+      currentBranch: worktreeState?.forCwd === selectedCwd && worktreeState.isGit
+        ? worktreeState.worktrees.find((entry) => entry.path === worktreeState.currentWorktreePath)?.branch ?? null
+        : null,
       worktrees: listed ? worktreeState.worktrees.map(({ path, branch, isMain }) => ({ path, branch, isMain })) : null,
       currentWorktreePath: listed ? currentWorktreePath : null,
       projects: projectChoiceList,
@@ -2624,6 +2634,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onSelect: () => { void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned: !project.pinned }); },
       },
       ...nameItems,
+      { type: "item", id: "project-capabilities", label: "管理项目能力", icon: <FolderIcon />, onSelect: () => setCapProject(project) },
       {
         type: "item",
         id: "open-in-files",
@@ -3429,6 +3440,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         </div>
       </div>
 
+      {capProject && <ProjectCapabilitiesDialog settingsCwd={settingsCwd} onSettings={onCapabilitySettings} cwd={capProject.root} name={capProject.name} projects={model.projects} onClose={() => setCapProject(null)} />}
       <SidebarMenu
         open={menu !== null}
         anchor={menu?.anchor ?? null}
