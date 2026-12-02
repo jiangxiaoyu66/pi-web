@@ -7,6 +7,7 @@ import type { SkillToggleResult } from "@/lib/api-types";
 import { loadSkillsWithInstallInfo } from "@/lib/skills-service";
 import { setDisableModelInvocation } from "@/lib/skill-frontmatter";
 import { cwdAccessRefusal, getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { setGlobalSkillLoading } from "@/lib/global-skill-loading";
 import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -21,9 +22,20 @@ export async function GET(req: Request) {
   try {
     const refused = await cwdAccessRefusal(cwd);
     if (refused) return refused;
-    return NextResponse.json(await loadSkillsWithInstallInfo(cwd));
+    return NextResponse.json(await loadSkillsWithInstallInfo(cwd, searchParams.get("view") === "settings"));
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    const { filePath, enabled } = await req.json();
+    if (typeof filePath !== "string" || typeof enabled !== "boolean") return NextResponse.json({ error: "Expected filePath and enabled" }, { status: 400 });
+    await setGlobalSkillLoading(filePath, enabled);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return NextResponse.json({ error: String(error) }, { status: 409 });
   }
 }
 

@@ -404,7 +404,8 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     }
   }, [visibleIndices]);
 
-  const hasTreeRows = rows.some((row) => row.kind === "session" || row.kind === "group" || row.kind === "archive-group");
+  const hasTreeRows = rows.some((row) => row.kind === "session" || row.kind === "group" || row.kind === "archive-group"
+    || row.kind === "pinned-header" || row.kind === "recent-header");
   const showEmpty = !loading && !error && emptyLabel !== null && !hasTreeRows;
   // While dragging: the group's block is dimmed in place (groups never fold
   // up under the pointer), a line marks the drop, and a faded copy of the
@@ -422,7 +423,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     <div ref={treeRef} className={`session-tree${layout === "mobile" ? " is-mobile" : ""}${ghostProject ? " is-group-dragging" : ""}`}>
       {loading && <div className="session-tree-message">{t("sidebar.loading")}</div>}
       {error && <div className="session-tree-message is-error">{error}</div>}
-      {showEmpty && <div className="session-tree-message">{emptyLabel}</div>}
+      {showEmpty && <div className="session-tree-message" role="status">{emptyLabel}</div>}
       <div
         ref={scrollRef}
         className="session-tree-scroll scrollbar-subtle"

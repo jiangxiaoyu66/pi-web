@@ -93,6 +93,8 @@ export interface SkillUpdateResult {
 }
 
 export interface SkillInfo {
+  currentProjectLoaded?: false; // Only set on inventory rows absent from the effective loader.
+  globallyLoaded?: boolean; // Settings inventory only; never used for runtime discovery.
   name: string;
   description: string;
   filePath: string;

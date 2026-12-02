@@ -135,10 +135,11 @@ export function resolveSkillLink(href: string, fromDocument: string): { document
   return { document: parts.join("/"), anchor };
 }
 
-function SkillDetail({
+export function SkillDetail({
   skill,
   cwd,
   onToggle,
+  onLoadingChange,
   toggling,
   writeBusy,
   saveError,
@@ -152,6 +153,7 @@ function SkillDetail({
   skill: Skill;
   cwd: string;
   onToggle: (skill: Skill) => void;
+  onLoadingChange: (enabled: boolean) => void;
   toggling: boolean;
   writeBusy: boolean;
   saveError: string | null;
@@ -164,7 +166,8 @@ function SkillDetail({
 }) {
   const { t } = useI18n();
   const label = sourceLabel(skill);
-  const enabled = !skill.disableModelInvocation;
+  const loaded = skill.currentProjectLoaded !== false;
+  const enabled = loaded && !skill.disableModelInvocation;
   const [instructions, setInstructions] = useState<string | null>(null);
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
   // Documents opened from the instructions' links; the last one shows.
@@ -220,9 +223,9 @@ function SkillDetail({
       }
     };
 
-    void load();
+    if (loaded) void load();
     return () => controller.abort();
-  }, [cwd, skill.filePath, skill.name, documentPath, rootDocument]);
+  }, [cwd, skill.filePath, skill.name, loaded, documentPath, rootDocument]);
 
   return (
     <ConfigDetailStack>
@@ -239,14 +242,14 @@ function SkillDetail({
             <ConfigSwitch
               checked={enabled}
               loading={toggling}
-              disabled={writeBusy}
-              label={enabled ? t("i18n.visibleInPrompt") : t("i18n.hiddenFromPrompt")}
+              disabled={writeBusy || !loaded}
+              label={t(!loaded ? "skills.notLoaded" : enabled ? "i18n.visibleInPrompt" : "i18n.hiddenFromPrompt")}
               onChange={() => onToggle(skill)}
             />
           </ConfigDetailActions>
         </ConfigDetailHeader>
         <div className="skill-detail-status-row">
-          {!enabled && (
+          {loaded && !enabled && (
             <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
               {t("i18n.hiddenButInvocable")}
             </span>
@@ -258,6 +261,15 @@ function SkillDetail({
           )}
         </div>
       </div>
+
+      {skill.globallyLoaded !== undefined && (
+        <ConfigField label={t("skills.globalLoad")}>
+          <ConfigDetailActions>
+            <ConfigSwitch checked={skill.globallyLoaded} disabled={writeBusy} label={t("skills.globalLoad")} describedBy="skill-global-reload-hint" onChange={onLoadingChange} />
+            <span id="skill-global-reload-hint" className="skill-instructions-status">{t("skills.reloadHint")}</span>
+          </ConfigDetailActions>
+        </ConfigField>
+      )}
 
       {skill.grouping && skill.grouping.directorySegments.length > 0 && (
         <div className="config-detail-path" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>
@@ -361,7 +373,7 @@ function SkillDetail({
             </ConfigDetailHeaderInfo>
           </ConfigDetailHeader>
         )}
-        {instructionsError ? (
+        {!loaded ? t("skills.notLoaded") : instructionsError ? (
           <span role="alert" className="skill-instructions-status is-error">{instructionsError}</span>
         ) : instructions === null ? (
           <span role="status" className="skill-instructions-status">{t("i18n.loading")}</span>
@@ -709,7 +721,7 @@ export function SkillsConfig({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`);
+      const res = await fetch(`/api/skills?view=settings&cwd=${encodeURIComponent(cwd)}`);
       const d = await readJsonOrThrow<Partial<SkillsResponse>>(res);
       const list = d.skills ?? [];
       setSkills(list);
@@ -880,7 +892,7 @@ export function SkillsConfig({
   // reported separately, so the skills the route refuses keep their state and
   // are named under the group heading while the rest switch.
   const setGroupSkills = useCallback(async (group: string, groupSkills: Skill[], enabled: boolean) => {
-    const targets = skillsToSwitch(groupSkills, enabled);
+    const targets = skillsToSwitch(groupSkills.filter(skill => skill.currentProjectLoaded !== false), enabled);
     if (targets.length === 0) return;
     if (!beginWrite()) return;
     const filePaths = targets.map((skill) => skill.filePath);
@@ -959,7 +971,7 @@ export function SkillsConfig({
                   renderSkill={(skill) => {
                     const isSelected =
                       !addMode && selected === skill.filePath;
-                    const disabled = skill.disableModelInvocation;
+                    const disabled = skill.disableModelInvocation || skill.currentProjectLoaded === false;
                     return (
                       <ConfigSidebarItem
                         key={skill.filePath}
@@ -1028,6 +1040,17 @@ export function SkillsConfig({
                 skill={selectedSkill}
                 cwd={cwd}
                 onToggle={toggle}
+                onLoadingChange={async enabled => {
+                  if (!beginWrite()) return;
+                  const filePath = selectedSkill.filePath;
+                  setToggling(new Set([filePath]));
+                  setSaveError(null);
+                  try {
+                    await readJsonOrThrow(await fetch("/api/skills", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filePath, enabled }) }));
+                    await loadSkills();
+                  } catch (e) { setSaveError(String(e)); }
+                  finally { setToggling(new Set()); endWrite(); }
+                }}
                 toggling={toggling.has(selectedSkill.filePath)}
                 writeBusy={writeBusy}
                 saveError={saveError}

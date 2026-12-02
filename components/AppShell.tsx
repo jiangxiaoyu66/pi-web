@@ -11,7 +11,7 @@ import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { FileViewer } from "./FileViewer";
 import { TabBar, type Tab } from "./TabBar";
 import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
-import { dropDeletedFileTabs, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, type ParkedFileWorkspace } from "./file-tab-state";
+import { fileWorkspaceKey, promoteDraftFileWorkspace, dropDeletedFileTabs, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, type ParkedFileWorkspace } from "./file-tab-state";
 import { SettingsPanel, SettingsSectionIcon } from "./SettingsPanel";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
@@ -26,6 +26,7 @@ import { newTerminalTab, restoreTerminalTabs, TERMINAL_TABS_KEY, type TerminalTa
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
+import { useFileTabsScope } from "@/hooks/useFileTabsScope";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
@@ -604,7 +605,14 @@ export function AppShell() {
   // Files unmount when inactive; workspace terminals stay mounted until closed.
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeFileTabId, setActiveFileTabId] = useState<string | null>(null);
+  // The file workspace keeps its selection and visibility behind shared tabs.
+  const rememberedFileTabIdRef = useRef<string | null>(null);
+  const rememberedFilePanelOpenRef = useRef(false);
   const fileWorkspaceStatesRef = useRef(new Map<string, ParkedFileWorkspace>());
+  const fileTabsScope = useFileTabsScope();
+  const fileWorkspaceKeyRef = useRef<string | null>(null);
+  const fileWorkspaceOwnerRef = useRef<{ scope: string; cwd: string | null } | null>(null);
+  const fileProjectChangedRef = useRef(false);
   // Bumped on every workspace switch. The active viewer reports its state as
   // it unmounts, tagged with the generation it rendered in, so the report of a
   // tab just parked goes to its workspace, not to a same-path tab restored.
@@ -701,27 +709,16 @@ export function AppShell() {
 
   const changeFileWorkspace = useCallback((currentKey: string | null, nextKey: string) => {
     if (currentKey === nextKey) return;
-    const activeFileId = activeFileTabId?.startsWith("file:") ? activeFileTabId : null;
-    const next = switchFileWorkspace(fileWorkspaceStatesRef.current, currentKey, nextKey, {
-      tabs: fileTabs,
-      activeTabId: activeFileId,
-      open: rightPanelOpen && Boolean(activeFileId),
-    }, fileWorkspaceGenerationRef.current);
-    fileWorkspaceGenerationRef.current += 1;
-    setFileWorkspaceGeneration(fileWorkspaceGenerationRef.current);
-    setFileTabs(next.tabs);
+    // Project-only effects stay separate from the file ownership preference.
+    // The committed main session/composer selects its file workspace below.
+    fileProjectChangedRef.current = true;
     // Subagent tabs are project-scoped; side tabs are saved under their main session.
     setAgentTabs((tabs) => tabs.filter((tab) => tab.side));
     if (sideTabsReadyRef.current && sideTabOwnerRef.current) {
       rememberSideTabs(sideTabOwnerRef.current);
       sideTabsSavedOnWorkspaceSwitchRef.current = true;
     }
-    // Terminal tabs span workspaces and keep control of the panel while active.
-    if (!activeFileTabId || activeFileId || activeFileTabId.startsWith("agent:")) {
-      setActiveFileTabId(next.activeTabId);
-      setRightPanelOpen(next.open);
-    }
-  }, [activeFileTabId, fileTabs, rememberSideTabs, rightPanelOpen]);
+  }, [rememberSideTabs]);
 
   // Same @mention format as the chat input's @ autocomplete, so the agent's
   // read tool resolves it the same way (it strips the @ prefix).
@@ -764,6 +761,8 @@ export function AppShell() {
   const initialLinkedSessionId = linkedSessionId(initialNavigation);
   // True once the initial ?session= URL param has been resolved (or confirmed absent)
   const [initialSessionRestored, setInitialSessionRestored] = useState<boolean>(() => !initialSessionId);
+  // Subagent work tabs: like files, only the active one is mounted.
+  const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const sideTabOwner = activeSessionFamily?.root.id ?? null;
   useEffect(() => {
     if (!catalogLoaded || !initialSessionRestored) return;
@@ -780,15 +779,22 @@ export function AppShell() {
       }
       setAgentTabs((tabs) => [...tabs.filter((tab) => !tab.side), ...restored.tabs]);
       const nextId = restored.activeId === `agent:${selectedSession?.id}` ? null : restored.activeId;
-      if (nextId || activeFileTabId?.startsWith("agent:") || !activeFileTabId) {
-        setActiveFileTabId(nextId ?? fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? null);
-        setRightPanelOpen(nextId ? restored.open : Boolean(fileTabs.length || terminalTabs.length) && rightPanelOpen);
+      const keepActive = terminalTabs.some((tab) => tab.id === activeFileTabId) || (activeAgentTab && !activeAgentTab.side);
+      if (nextId && !keepActive) {
+        setActiveFileTabId(nextId);
+        setRightPanelOpen(restored.open);
+      } else if (activeAgentTab?.side && fileWorkspaceGeneration === fileWorkspaceGenerationRef.current) {
+        // Only replace a departing side tab. If files also switched, layout
+        // already restored the destination; these fileTabs still belong to the source.
+        const fallback = fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? null;
+        setActiveFileTabId(fallback);
+        setRightPanelOpen(Boolean(fallback) && rightPanelOpen);
       }
       return;
     }
     if (sideTabOwner) rememberSideTabs(sideTabOwner);
     sideTabsSavedOnWorkspaceSwitchRef.current = false;
-  }, [activeFileTabId, catalogLoaded, fileTabs, initialSessionRestored, rememberSideTabs, rightPanelOpen, selectedSession?.id, sessionCatalog, sideTabOwner, terminalTabs]);
+  }, [activeAgentTab, activeFileTabId, catalogLoaded, fileTabs, fileWorkspaceGeneration, initialSessionRestored, rememberSideTabs, rightPanelOpen, selectedSession?.id, sessionCatalog, sideTabOwner, terminalTabs]);
   // sessionStorage is empty during SSR. Applying the tab's remembered session
   // in the useState initializer made the first client tree differ from the
   // server HTML (sidebar "select project" vs ""). Restore after mount instead.
@@ -1136,6 +1142,11 @@ export function AppShell() {
   // Called by ChatWindow when a new session gets its real id from pi
   const handleSessionCreated = useCallback((session: SessionInfo, sourceDraftKey: string) => {
     setRefreshKey((k) => k + 1);
+    // A first send may finish after navigation away. Promote its parked files
+    // too, without stealing the current chat or changing viewer generations.
+    fileWorkspaceKeyRef.current = promoteDraftFileWorkspace(
+      fileWorkspaceStatesRef.current, fileWorkspaceKeyRef.current, sourceDraftKey, session.id,
+    );
     if (activeNewSessionDraftKeyRef.current !== sourceDraftKey) return;
     invalidateWorkspaceRestore();
     activeNewSessionDraftKeyRef.current = null;
@@ -1380,6 +1391,9 @@ export function AppShell() {
   // anything below a folder) follow it or close, parked workspaces included.
   const handleFileEntryMoved = useCallback((from: string, to: string) => {
     setFileTabs((prev) => retargetFileTabs(prev, from, to));
+    if (rememberedFileTabIdRef.current) {
+      rememberedFileTabIdRef.current = retargetFileTabId(rememberedFileTabIdRef.current, from, to);
+    }
     setActiveFileTabId((id) => (id ? retargetFileTabId(id, from, to) : id));
     setPanelTabOrder((order) => order.map((id) => retargetFileTabId(id, from, to)));
     for (const [key, workspace] of fileWorkspaceStatesRef.current) {
@@ -1509,8 +1523,13 @@ export function AppShell() {
     const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd) : null;
     const remaining = terminalTabs.filter((item) => item.id !== tab.id);
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
-    setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? lastAgentTabId(agentTabs));
-    if (!replacement && !remaining.length && !fileTabs.length && !agentTabs.length) setRightPanelOpen(false);
+    const rememberedFile = fileTabs.find((file) => file.id === rememberedFileTabIdRef.current);
+    const fallbackFile = rememberedFile ?? fileTabs.at(-1);
+    if (!replacement && !remaining.length) {
+      if (activeFileTabId === tab.id && rememberedFile) setRightPanelOpen(rememberedFilePanelOpenRef.current);
+      else if (!fallbackFile && !agentTabs.length) setRightPanelOpen(false);
+    }
+    setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fallbackFile?.id ?? lastAgentTabId(agentTabs));
   };
 
   const closeFiles = useCallback((ids: string[]) => {
@@ -1588,6 +1607,50 @@ export function AppShell() {
   useLayoutEffect(() => {
     activeNewSessionDraftKeyRef.current = newSessionDraftKey;
   }, [newSessionDraftKey]);
+
+  // File ownership follows the committed main chat, including URL restore,
+  // forks and deletion fallback. A layout effect swaps before paint; its
+  // generation also routes the outgoing viewer's later cleanup to parked tabs.
+  useLayoutEffect(() => {
+    const activeFileId = activeFileTabId?.startsWith("file:") ? activeFileTabId : null;
+    if (activeFileId) {
+      rememberedFileTabIdRef.current = activeFileId;
+      rememberedFilePanelOpenRef.current = rightPanelOpen;
+    } else if (!fileTabs.some((tab) => tab.id === rememberedFileTabIdRef.current)) {
+      rememberedFileTabIdRef.current = null;
+      rememberedFilePanelOpenRef.current = false;
+    }
+    const projectKey = activeProjectKeyRef.current ?? (selectedSession ? workspaceKeyOf(selectedSession) : activeCwd);
+    const nextKey = fileWorkspaceKey(fileTabsScope, projectKey, sideTabOwner, newSessionDraftKey);
+    if (!nextKey) return;
+    const currentKey = fileWorkspaceKeyRef.current;
+    const owner = fileWorkspaceOwnerRef.current;
+    const cwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
+    const projectChanged = fileProjectChangedRef.current;
+    fileProjectChangedRef.current = false;
+    fileWorkspaceOwnerRef.current = { scope: fileTabsScope, cwd };
+    fileWorkspaceKeyRef.current = nextKey;
+    if (currentKey === nextKey) return;
+    // Hydrating a normalized project identity for the same cwd is not a move.
+    if (fileTabsScope === "project" && owner?.scope === "project" && owner.cwd === cwd && !projectChanged) return;
+    const next = switchFileWorkspace(fileWorkspaceStatesRef.current, currentKey, nextKey, {
+      tabs: fileTabs,
+      activeTabId: rememberedFileTabIdRef.current,
+      open: rememberedFilePanelOpenRef.current,
+    }, fileWorkspaceGenerationRef.current);
+    rememberedFileTabIdRef.current = next.activeTabId;
+    rememberedFilePanelOpenRef.current = next.open;
+    fileWorkspaceGenerationRef.current += 1;
+    setFileWorkspaceGeneration(fileWorkspaceGenerationRef.current);
+    setFileTabs(next.tabs);
+    // Neither a preference change nor a same-project session switch closes an
+    // active terminal/agent tab. Project navigation retains its old fallback.
+    const leavingSide = activeAgentTab?.side && sideTabOwnerRef.current !== sideTabOwner;
+    if (!activeFileTabId || activeFileId || leavingSide || (projectChanged && activeFileTabId.startsWith("agent:"))) {
+      setActiveFileTabId(next.activeTabId);
+      setRightPanelOpen(next.open);
+    }
+  }, [fileTabsScope, selectedSession, newSessionDraftKey, activeCwd, effectiveNewSessionCwd, fileTabs, activeFileTabId, rightPanelOpen, activeAgentTab, sideTabOwner]);
 
   // The bar above a fresh composer. Only a fresh composer moves, and only
   // somewhere else: the folder in use would remount it for nothing. The
@@ -1711,8 +1774,6 @@ export function AppShell() {
   }, [projectTrustCwd]);
 
   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
-  // Subagent work tabs: like files, only the active one is mounted.
-  const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
 

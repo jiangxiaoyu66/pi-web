@@ -86,8 +86,9 @@ export function SkillGroupTree({
     const local = node.type === "source" && node.kind === "local";
     const label = node.type === "scope" ? t(`skills.scope.${node.scope}`)
       : local ? t("skills.tree.local") : node.label;
-    const enabled = node.skills.filter((skill) => !skill.disableModelInvocation).length;
-    const total = node.skills.length;
+    const effective = node.skills.filter(skill => skill.currentProjectLoaded !== false);
+    const enabled = effective.filter(skill => !skill.disableModelInvocation).length;
+    const total = effective.length;
     const allEnabled = total > 0 && enabled === total;
     const groupLabel = local ? `${label} · ${shortenPath(node.label)}` : label;
     return (
@@ -116,7 +117,7 @@ export function SkillGroupTree({
             total={total}
             label={t(allEnabled ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: groupLabel })}
             describedBy={`${domId}-count ${treeId}-hint`}
-            disabled={busy}
+            disabled={busy || total === 0}
             loading={bulkGroup === node.id}
             onChange={(enabled) => onToggleGroup(node, enabled)}
           />

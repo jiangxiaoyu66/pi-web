@@ -21,7 +21,8 @@
  * sections, the running families on top (recentSectionOf(), pushRecentRows()).
  */
 
-import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
+import { getSessionFamily, isHiddenRelation, listSessionFamilies, type SessionFamily } from "./session-family";
+import type { SessionFilterMatcher } from "./sidebar-session-filters";
 import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared";
 import type { SessionInfo } from "./types";
 import { workspaceKeyOf } from "./workspace-memory";
@@ -115,6 +116,8 @@ export interface SessionTreeInput {
   listMode?: SidebarListMode;
   /** The recent list's inputs: see RecentListInput. */
   recent?: RecentListInput;
+  /** Filters displayed families, without narrowing project or archive metadata. */
+  matchesFilter?: SessionFilterMatcher;
 }
 
 /**
@@ -177,6 +180,29 @@ export function familyIds(family: SessionFamily): string[] {
 function anyMemberIn(family: SessionFamily, ids: ReadonlySet<string>): boolean {
   if (ids.size === 0) return false;
   return ids.has(family.root.id) || family.subagents.some((session) => ids.has(session.id));
+}
+
+function matchesFamilyFilter(match: SessionFilterMatcher, family: SessionFamily, runningIds: ReadonlySet<string>): boolean {
+  return match(family.latestModified, anyMemberIn(family, runningIds));
+}
+
+export function makeSessionSearchFilter(
+  match: SessionFilterMatcher,
+  families: readonly SessionFamily[],
+  sessions: readonly SessionInfo[],
+  runningIds: ReadonlySet<string>,
+): (hit: SessionInfo) => boolean {
+  const familiesByRoot = new Map(families.map((family) => [family.root.id, family]));
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+  return (hit) => {
+    // Main and fork hits refer to the same family as their tree row. Side
+    // chats (and other child hits) open individually and keep their own status.
+    const family = !isHiddenRelation(hit.relation) && familiesByRoot.get(hit.id);
+    if (family) return matchesFamilyFilter(match, family, runningIds);
+    const current = sessionsById.get(hit.id);
+    const modified = current && !current.detailsPending ? current.modified : hit.detailsPending ? "" : hit.modified;
+    return match(modified, runningIds.has(hit.id));
+  };
 }
 
 function isMember(family: SessionFamily, sessionId: string | null): boolean {
@@ -487,7 +513,7 @@ function moreRowState(total: number, visible: number, revealed: number): { hidde
 }
 
 export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
-  const { uiState, runningIds, currentProject } = input;
+  const { uiState, runningIds, currentProject, matchesFilter } = input;
   const families = listSessionFamilies(input.sessions);
   const resolver = createProjectResolver(uiState, currentProject);
 
@@ -511,14 +537,17 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     const activity = timeOf(family.latestModified);
     projectActivity.set(key, Math.max(projectActivity.get(key) ?? -Infinity, activity));
     if (!family.root.transient) savedKeys.add(key);
+    const matches = !matchesFilter || matchesFamilyFilter(matchesFilter, family, runningIds);
     if (isFamilyPinned(family, uiState, runningIds)) {
-      pinnedFamilies.push(family);
+      if (matches) pinnedFamilies.push(family);
       continue;
     }
-    otherFamilies.push(family);
-    const list = projectFamilies.get(key);
-    if (list) list.push(family);
-    else projectFamilies.set(key, [family]);
+    let list = projectFamilies.get(key);
+    if (!list) projectFamilies.set(key, list = []);
+    if (matches) {
+      otherFamilies.push(family);
+      list.push(family);
+    }
   }
 
   // A spacer keeps the first section's header off the toolbar's line (#1338).
@@ -601,7 +630,8 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     return { rows, projects: orderedProjects, archivedCount, unorderedKeysByBand, projectKeysToRecord };
   }
 
-  for (const [index, project] of orderedProjects.entries()) {
+  const visibleProjects = matchesFilter ? orderedProjects.filter((project) => projectFamilies.get(project.key)?.length) : orderedProjects;
+  for (const [index, project] of visibleProjects.entries()) {
     // A gap between two groups, open or folded (#1338): headers right on the
     // rows above them read as one list.
     if (index > 0) rows.push({ kind: "spacer", key: `group-spacer:${project.key}` });
@@ -624,7 +654,7 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
 
   // One spacer parts the groups from the footer, as one parts the pinned
   // section from them.
-  if (orderedProjects.length > 0) rows.push({ kind: "spacer", key: "footer-spacer" });
+  if (visibleProjects.length > 0) rows.push({ kind: "spacer", key: "footer-spacer" });
   rows.push({ kind: "footer-open", key: "footer-open" });
   if (archivedCount > 0) rows.push({ kind: "footer-archived", key: "footer-archived", count: archivedCount });
 
@@ -708,7 +738,7 @@ export function nextProjectKeysToRecord(toRecord: readonly string[], sent: Reado
  * own choice, lib/sidebar-prefs.ts); folded, only its header shows.
  */
 export function buildArchiveRows(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject">
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject" | "matchesFilter">
     & { collapsed?: ReadonlySet<string> },
 ): SidebarRow[] {
   const { uiState, runningIds } = input;
@@ -735,11 +765,14 @@ export function buildArchiveRows(
     .map(([key, group], index) => ({ key, group, index }))
     .sort((a, b) => compareDesc(a.group.newest, b.group.newest) || a.index - b.index);
   for (const { key, group } of ordered) {
+    const matches = input.matchesFilter;
+    const shown = matches ? group.families.filter(({ family }) => matches(family.latestModified, false)) : group.families;
+    if (!shown.length) continue;
     const project = resolver.get(key);
     const expanded = !input.collapsed?.has(key);
-    rows.push({ kind: "archive-group", key: `archive:${key}`, project, count: group.families.length, expanded });
+    rows.push({ kind: "archive-group", key: `archive:${key}`, project, count: shown.length, expanded });
     if (!expanded) continue;
-    const families = group.families
+    const families = shown
       .map((entry, index) => ({ ...entry, index }))
       .sort((a, b) => compareDesc(a.archivedAt, b.archivedAt) || a.index - b.index);
     for (const { family } of families) {
@@ -1099,11 +1132,12 @@ export interface SessionRowLocation {
  * no row for it: not in the list (a fresh session not saved yet) or archived.
  */
 export function locateSessionRow(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent">,
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent" | "matchesFilter">,
   sessionId: string,
 ): SessionRowLocation | null {
   const family = getSessionFamily(input.sessions, sessionId);
   if (!family || isFamilyArchived(family, input.uiState, input.runningIds)) return null;
+  if (input.matchesFilter && !matchesFamilyFilter(input.matchesFilter, family, input.runningIds)) return null;
   const projectKey = familyProjectKey(family);
   if (isFamilyPinned(family, input.uiState, input.runningIds)) {
     return { rowKey: `session:pinned:${family.root.id}`, projectKey, unfoldPinned: input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };

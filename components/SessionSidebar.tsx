@@ -3,6 +3,18 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref, type RefObject, type UIEvent as ReactUIEvent } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
+import {
+  DEFAULT_SESSION_FILTERS,
+  isRunningSnapshot,
+  loadSessionFilters,
+  makeSessionFilter,
+  saveSessionFilters,
+  SESSION_RUN_FILTERS,
+  SESSION_TIME_FILTERS,
+  sessionFilterAvailability,
+  type SessionFilterAvailability,
+  type SidebarSessionFilters,
+} from "@/lib/sidebar-session-filters";
 import { copyText } from "@/lib/clipboard";
 import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
@@ -25,6 +37,7 @@ import {
   isGroupExpanded,
   keepOutgoingGroupOpen,
   locateSessionRow,
+  makeSessionSearchFilter,
   nextProjectKeysToRecord,
   PINNED_MORE_KEY,
   showLessFamilies,
@@ -130,6 +143,7 @@ import {
   DotIcon,
   DotOutlineIcon,
   EyeIcon,
+  FilterIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
@@ -568,6 +582,7 @@ function useLocalDayStart(): number {
       setDay(start);
       const tomorrow = new Date(start);
       tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(0, 0, 0, 0);
       window.clearTimeout(timer);
       timer = window.setTimeout(update, tomorrow.getTime() - now + 1000);
     };
@@ -633,12 +648,20 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sessionFilters, setSessionFilters] = useState(DEFAULT_SESSION_FILTERS);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const updateSessionFilters = (next: SidebarSessionFilters) => {
+    setSessionFilters(next);
+    saveSessionFilters(next);
+  };
   const [changesCount, setChangesCount] = useState(0);
   const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [showIgnoredFiles, setShowIgnoredFiles] = useState(false);
   const [explorerRefreshDone, setExplorerRefreshDone] = useState(false);
   const [fileManager, setFileManager] = useState<FileManagerAvailability | null>(null);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  const [runningSnapshotAvailability, setRunningSnapshotAvailability] = useState<SessionFilterAvailability>("loading");
   const [awaitingInputSessionIds, setAwaitingInputSessionIds] = useState<Set<string>>(() => new Set());
   // Sessions whose subagents can still report back with a run there: not done yet (#1434).
   const [subagentsActiveSessionIds, setSubagentsActiveSessionIds] = useState<Set<string>>(() => new Set());
@@ -817,8 +840,12 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   const readAt = uiState.readAt;
   const unreadSessionIds = useMemo(() => unreadIdsOf(unreadMarks, readAt), [unreadMarks, readAt]);
   useEffect(() => {
-    setUnreadMarks((prev) => withoutReadMarks(prev, readAt));
-  }, [readAt, unreadMarks]);
+    // Hydration can replay a running snapshot with a new, equivalent map.
+    // Do not schedule another update unless a read actually covers a mark.
+    if (unreadSessionIds.size < unreadMarks.size) {
+      setUnreadMarks((prev) => withoutReadMarks(prev, readAt));
+    }
+  }, [readAt, unreadMarks, unreadSessionIds]);
 
   // What the read triggers below read when they fire: an input, a poll's
   // answer, a selection; never a closure from an older render.
@@ -942,6 +969,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     if (Object.keys(groups).length > 0) setGroupExpansion(groups);
     if (loadPinnedCollapsed()) setPinnedCollapsed(true);
     if (loadListMode() === "recent") setListMode("recent");
+    setSessionFilters(loadSessionFilters());
     const recentFolds = loadRecentCollapsed();
     if (recentFolds.length > 0) setRecentCollapsed(recentFolds);
     const archiveFolds = loadArchiveCollapsed();
@@ -979,13 +1007,15 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       if (!summary || !needsDetails) setSessionDetailsLoaded(true);
       // Treat the fetched running set as an initial fallback only. Once the
       // lightweight poll is live, a slow session-list fetch cannot overwrite it.
-      if (!runningPollAuthoritativeRef.current) {
+      const runningIds = data.runningSessionIds;
+      if (!runningPollAuthoritativeRef.current && isRunningSnapshot(runningIds)) {
         currentSuppressedCompletionSessionIdsRef.current = new Set(
           data.completionNotificationSuppressedSessionIds ?? [],
         );
         runningObservedAtRef.current = { latest: Date.now(), before: runningObservedAtRef.current.latest };
-        setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
+        setRunningSessionIds((previous) => sameIdsOr(previous, runningIds));
         setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
+        setRunningSnapshotAvailability("ready");
       }
       // Drop markers for deleted sessions and for hidden family members
       // (subagents, side chats), whose completion is intentionally silent
@@ -1156,7 +1186,6 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         });
         httpStatus = res.status;
         if (!res.ok) return;
-        outcome = "ok";
         const data = await res.json() as {
           sessionListVersion: number;
           runningSessionIds?: string[];
@@ -1168,6 +1197,9 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         };
         answeredAt = Date.now();
         if (stopped || controller !== current) return;
+        const runningIds = data.runningSessionIds;
+        if (!isRunningSnapshot(runningIds)) return;
+        outcome = "ok";
         runningPollAuthoritativeRef.current = true;
         if (typeof data.serverNow === "number") serverClockRef.current?.note(data.serverNow, startedAt, answeredAt);
         // The request's start: the server saw this set no earlier, so a marker dated by it is never late.
@@ -1183,9 +1215,10 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         const applyRunning = () => {
           if (applied || stopped || controller !== current) return;
           applied = true;
-          setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
+          setRunningSessionIds((previous) => sameIdsOr(previous, runningIds));
           setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
           setSubagentsActiveSessionIds((previous) => sameIdsOr(previous, data.subagentsActiveSessionIds ?? []));
+          setRunningSnapshotAvailability("ready");
         };
         // Pins and archive changed in another window: reload them.
         noteUiRevision(data.sessionUiStateRevision);
@@ -1203,7 +1236,12 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         // Keep the last known state; the next visible-tab poll retries.
         outcome = current.signal.aborted ? "aborted" : "error";
       } finally {
-        if (controller === current) controller = null;
+        if (controller === current) {
+          if (!stopped && outcome === "error") {
+            setRunningSnapshotAvailability((previous) => previous === "ready" ? previous : "unavailable");
+          }
+          controller = null;
+        }
         schedule();
         // Assignments only, after the next poll is scheduled: it cannot change how polling goes on.
         noteRunningPoll(startedAt, outcome, httpStatus, answeredAt);
@@ -1729,6 +1767,11 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   );
   // The recent list: the viewer's day and the folded date sections.
   const today = useLocalDayStart();
+  const matchesFilter = useMemo(() => makeSessionFilter(sessionFilters, today), [sessionFilters, today]);
+  const filterAvailability = sessionFilterAvailability(sessionFilters, sessionDetailsLoaded, error !== null, runningSnapshotAvailability);
+  const matchesSearchHit = useMemo(() => filterAvailability === "ready" && matchesFilter
+    ? makeSessionSearchFilter(matchesFilter, sessionFamilies, allSessions, runningSessionIds)
+    : undefined, [filterAvailability, matchesFilter, sessionFamilies, allSessions, runningSessionIds]);
   const recentList = useMemo<RecentListInput>(
     () => ({ today, collapsed: new Set(recentCollapsed) }),
     [today, recentCollapsed],
@@ -1746,12 +1789,13 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     pinnedCollapsed,
     listMode,
     recent: recentList,
-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
+    matchesFilter,
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList, matchesFilter]);
   // Built while the archive view is rendered, its way out included: it
   // leaves as it was, not empty.
   const archiveMounted = archiveMotion.archiveMounted;
   const archiveCollapsedSet = useMemo(() => new Set(archiveCollapsed), [archiveCollapsed]);
-  const archiveRows = useMemo(() => (archiveMounted ? buildArchiveRows({
+  const archiveTreeInput = useMemo(() => ({
     sessions: allSessions,
     uiState,
     runningIds: runningSessionIds,
@@ -1760,11 +1804,15 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     selectedSessionId,
     currentProject,
     collapsed: archiveCollapsedSet,
-  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet]);
-  // The archive's projects, top to bottom, folded or not.
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet]);
+  const allArchiveRows = useMemo(() => archiveMounted ? buildArchiveRows(archiveTreeInput) : [], [archiveMounted, archiveTreeInput]);
+  const archiveRows = useMemo(() => archiveMounted && matchesFilter
+    ? buildArchiveRows({ ...archiveTreeInput, matchesFilter })
+    : allArchiveRows, [archiveMounted, archiveTreeInput, matchesFilter, allArchiveRows]);
+  // Archive menu actions still address every project, folded or not.
   const archiveGroups = useMemo(
-    () => archiveRows.flatMap((row) => (row.kind === "archive-group" ? [row] : [])),
-    [archiveRows],
+    () => allArchiveRows.flatMap((row) => (row.kind === "archive-group" ? [row] : [])),
+    [allArchiveRows],
   );
   const projectByKey = useMemo(
     () => new Map(model.projects.map((project) => [project.key, project])),
@@ -2253,7 +2301,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     }
     const sessionId = openRevealRef.current;
     // What the tree waits for before it shows rows (treeLoading below), the folds, the tree on the page.
-    if (!sessionId || loading || !uiStateLoaded || !sidebarPrefsRestored || !mainTreeShown) return;
+    if (!sessionId || loading || filterAvailability !== "ready" || !uiStateLoaded || !sidebarPrefsRestored || !mainTreeShown) return;
     openRevealRef.current = null;
     const focus = openRevealFocusRef.current;
     openRevealFocusRef.current = null;
@@ -2265,6 +2313,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       pinnedCollapsed,
       listMode,
       recent: recentList,
+      matchesFilter,
     }, sessionId);
     if (!location) return;
     if (location.unfoldPinned) {
@@ -2292,7 +2341,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       block: "nearest",
       ...(focus?.sessionId === sessionId ? { takeFocusFrom: focus.takeFocusFrom } : {}),
     });
-  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
+  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices, filterAvailability, matchesFilter]);
 
   // Fork (the row menu's F): the server copies the family's current branch
   // into a new session beside it (POST /api/sessions/[id]/fork) and leaves
@@ -3073,11 +3122,11 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
 
   const treeLayout = touchRows ? "mobile" : "desktop";
   // Until pins and archive have loaded, archived rows would flash in.
-  const treeLoading = loading || !uiStateLoaded;
+  const treeLoading = loading || !uiStateLoaded || filterAvailability === "loading";
   const treeProps = {
     layout: treeLayout,
     loading: treeLoading,
-    error,
+    error: error ?? (filterAvailability === "unavailable" ? t("sidebar.sessionFiltersUnavailable") : null),
     renamingRootId,
     renamingProjectKey,
     confirmDeleteRootId,
@@ -3139,6 +3188,13 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   // sessions' search alone; the files section's header has the files'.
   const sessionsShown = stacked || sidebarTab === "sessions";
   const searchesFiles = !stacked && sidebarTab === "files" && explorerCwd !== null;
+  const closeFiltersOnEscape = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (!sessionsShown || !filtersOpen || event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setFiltersOpen(false);
+    filterButtonRef.current?.focus();
+  };
   // Sort by date is pressed while the recent list is in view: not on the
   // files tab, nor under the archive view.
   const listModePressed = listMode === "recent" && sessionsShown && !archiveView;
@@ -3278,7 +3334,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       )}
       {/* One toolbar row, in the cells of the chat's top bar beside it (its
           line continues that bar's): Sessions | Files, then New and the
-          search of the tab in view, then Sort by date, always there. Only the two tabs are the tablist. With the files
+          search of the tab in view, then Sort by date and Filters. Only the two tabs are the tablist. With the files
           below the sessions there is nothing to choose: the brand stands
           there (the panel's anchor, the versions on a click), and the
           search is the sessions'. */}
@@ -3366,6 +3422,22 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         >
           <ClockIcon size={15} />
         </button>
+        <button
+          ref={filterButtonRef}
+          type="button"
+          className={`sidebar-search-toggle sidebar-filter-toggle${sessionsShown && (filtersOpen || matchesFilter) ? " is-active" : ""}`}
+          aria-label={t(matchesFilter ? "sidebar.sessionFiltersActive" : "sidebar.sessionFilters")}
+          title={t(matchesFilter ? "sidebar.sessionFiltersActive" : "sidebar.sessionFilters")}
+          aria-expanded={sessionsShown && filtersOpen}
+          aria-controls="session-sidebar-filters"
+          onKeyDown={closeFiltersOnEscape}
+          onClick={() => {
+            if (!sessionsShown) switchTab("sessions");
+            setFiltersOpen((open) => !sessionsShown || !open);
+          }}
+        >
+          <FilterIcon size={16} />
+        </button>
       </div>
 
       {/* Sessions: every project's sessions, or the archive. A tab's panel,
@@ -3380,6 +3452,36 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         className="sidebar-panel sidebar-sessions-panel"
         onScrollCapture={rememberScroll}
       >
+        <div
+          id="session-sidebar-filters"
+          className="sidebar-session-filters"
+          hidden={!filtersOpen}
+          role="group"
+          aria-label={t("sidebar.sessionFilters")}
+          onKeyDown={closeFiltersOnEscape}
+        >
+          <label>
+            {t("sidebar.sessionFilterTime")}
+            <select value={sessionFilters.time} onChange={(event) => {
+              const choice = SESSION_TIME_FILTERS.find((value) => value === event.target.value);
+              if (choice) updateSessionFilters({ ...sessionFilters, time: choice });
+            }}>
+              {SESSION_TIME_FILTERS.map((value) => <option key={value} value={value}>{t(`sidebar.sessionFilter.${value}`)}</option>)}
+            </select>
+          </label>
+          <label>
+            {t("sidebar.sessionFilterRun")}
+            <select value={sessionFilters.run} onChange={(event) => {
+              const choice = SESSION_RUN_FILTERS.find((value) => value === event.target.value);
+              if (choice) updateSessionFilters({ ...sessionFilters, run: choice });
+            }}>
+              {SESSION_RUN_FILTERS.map((value) => <option key={value} value={value}>{t(`sidebar.sessionFilter.${value}`)}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={() => updateSessionFilters(DEFAULT_SESSION_FILTERS)}>
+            {t("sidebar.clearSessionFilters")}
+          </button>
+        </div>
         {sessionSearchOpen && (
           <div className="sidebar-search">
             <input
@@ -3410,6 +3512,8 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
           sessions={allSessions}
           archivedSessionIds={archiveIndex.ids}
           projectNames={projectNames}
+          matchesFilter={matchesSearchHit}
+          filterAvailability={filterAvailability}
         >
           {/* The tree and the archive view share one cell: the archive
               slides in over the tree and away from it again. */}
@@ -3419,8 +3523,8 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
             <div className="sidebar-sessions-view" hidden={archiveMotion.mainHidden} inert={archiveMotion.mainInert}>
               <SessionTree
                 {...treeProps}
-                rows={model.rows}
-                emptyLabel={t("sidebar.noSessions")}
+                rows={filterAvailability === "unavailable" ? [] : model.rows}
+                emptyLabel={t(matchesFilter ? "sidebar.sessionSearchEmpty" : "sidebar.noSessions")}
                 reveal={treeReveal}
                 onRevealHandled={handleRevealHandled}
               />
@@ -3461,8 +3565,8 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
                 </div>
                 <SessionTree
                   {...treeProps}
-                  rows={archiveRows}
-                  emptyLabel={t("sidebar.noArchived")}
+                  rows={filterAvailability === "unavailable" ? [] : archiveRows}
+                  emptyLabel={t(matchesFilter ? "sidebar.sessionSearchEmpty" : "sidebar.noArchived")}
                   reveal={archiveReveal}
                   onRevealHandled={handleArchiveRevealHandled}
                 />

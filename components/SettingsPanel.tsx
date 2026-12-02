@@ -16,6 +16,7 @@ import {
 } from "@/hooks/useChatAppearance";
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
+import { useFileTabsScope, setFileTabsScope } from "@/hooks/useFileTabsScope";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { clearStoredDrafts } from "@/lib/draft-store";
 import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
@@ -100,6 +101,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const enterSendMode = useEnterSendMode();
   const filesPlacement = useFilesPlacement();
+  const fileTabsScope = useFileTabsScope();
   const [shellSettings, setShellSettings] = useState<ToolSettingsResponse | null>(null);
   const [shellSaving, setShellSaving] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
@@ -524,6 +526,32 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           </div>
         </div>
         <p id="settings-files-placement-description" className="settings-general-description">{t("settings.filesPlacementDescription")}</p>
+        <div className="settings-chat-options">
+          <div
+            className="settings-chat-option settings-chat-switch-option"
+            role="radiogroup"
+            aria-label={t("settings.fileTabsScope")}
+            aria-describedby="settings-file-tabs-scope-description"
+          >
+            <span>{t("settings.fileTabsScope")}</span>
+            <div className="settings-send-mode-options">
+              {(["project", "session"] as const).map((scope) => (
+                <label key={scope} className="settings-send-mode-option">
+                  <input
+                    type="radio"
+                    name="file-tabs-scope"
+                    value={scope}
+                    checked={fileTabsScope === scope}
+                    onChange={() => setFileTabsScope(scope)}
+                    className="sr-only"
+                  />
+                  <span className="settings-send-mode-label">{t(scope === "project" ? "settings.fileTabsScopeProject" : "settings.fileTabsScopeSession")}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+        <p id="settings-file-tabs-scope-description" className="settings-general-description">{t("settings.fileTabsScopeDescription")}</p>
       </section>
 
       {shellSettings && (

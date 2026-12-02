@@ -1178,10 +1178,7 @@ a.session-tree-main {
    in the chevron column (6px in plus a header toggle's 5px). A click shows
    the versions in the accent for a few seconds. Never cut: New's label
    gives way first, and on a row too narrow for the versions they take the
-   sidebar's meta size (data-fit 2, which only they reach: "Pi Web" fits
-   beside the three cells at the sidebar's 180px minimum; at 11px the
-   versions need 212px, and narrower they push Sort by date past the edge
-   for the few seconds they show). */
+   sidebar's meta size and the toolbar cells narrow at the last fit level. */
 .sidebar-brand {
   flex: none;
   align-self: center;
@@ -1229,9 +1226,9 @@ a.session-tree-main {
   padding: 0;
 }
 
-/* Sort by date: a cell after the search, as wide, parted from it by a line;
-   pressed (the recent list shown), it takes the chosen cell's look. */
-.sidebar-list-mode-toggle {
+/* Sort and filter are separate cells after the search. */
+.sidebar-list-mode-toggle,
+.sidebar-filter-toggle {
   border-left: 1px solid var(--border);
 }
 
@@ -1250,12 +1247,29 @@ a.session-tree-main {
   padding: 0;
 }
 
+.sidebar-header[data-fit="2"] .sidebar-new-button,
+.sidebar-header[data-fit="2"] .sidebar-search-toggle {
+  width: 28px;
+}
+
 .sidebar-header[data-fit="2"] .sidebar-tab {
-  padding: 0 11px;
+  padding: 0 7px;
+}
+
+.sidebar-header[data-fit="2"] .sidebar-tab-count {
+  max-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sidebar-header[data-fit="2"] .sidebar-brand {
   font-size: 11px;
+}
+
+.sidebar-header[data-fit="2"] .sidebar-brand.is-version {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sidebar-header[data-fit="1"] .sidebar-new-label,
@@ -1467,6 +1481,46 @@ a.session-tree-main {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.sidebar-session-filters:not([hidden]) {
+  display: grid;
+  flex: none;
+  max-height: 55%;
+  overflow-y: auto;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.sidebar-session-filters label {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-session-filters select,
+.sidebar-session-filters button {
+  min-width: 0;
+  min-height: var(--row-button);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 0 6px;
+}
+
+.sidebar-session-filters button {
+  justify-self: end;
+  cursor: pointer;
+}
+
+.sidebar-session-filters :is(select, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .sidebar-search {

@@ -2,6 +2,36 @@ import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { Tab } from "./TabBar";
 
+/** Namespaces keep both modes' parked tabs independent, even for identical paths. */
+export function fileWorkspaceKey(
+  scope: "project" | "session",
+  projectKey: string | null,
+  sessionId: string | null,
+  draftKey: string | null,
+): string | null {
+  if (scope === "project") return projectKey ? JSON.stringify(["project", projectKey]) : null;
+  if (sessionId) return JSON.stringify(["session", sessionId]);
+  return draftKey ? JSON.stringify(["draft", draftKey]) : null;
+}
+
+/** Promotion is the same composer, not a navigation. Preserve live/parked generations. */
+export function promoteDraftFileWorkspace(
+  states: Map<string, ParkedFileWorkspace>,
+  currentKey: string | null,
+  draftKey: string,
+  sessionId: string,
+): string | null {
+  const from = fileWorkspaceKey("session", null, null, draftKey);
+  const to = fileWorkspaceKey("session", null, sessionId, null);
+  if (!from || !to) return currentKey;
+  const parked = states.get(from);
+  if (parked) {
+    states.delete(from);
+    states.set(to, parked);
+  }
+  return currentKey === from ? to : currentKey;
+}
+
 export interface FileWorkspaceState {
   tabs: Tab[];
   activeTabId: string | null;

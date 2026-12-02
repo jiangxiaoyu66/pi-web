@@ -12,6 +12,7 @@ const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { SessionSidebar, nearestEnabledKey, handOffDisabledKeyFocus, sameIdsOr } = await jiti.import("./SessionSidebar.tsx");
 const { buildSessionTree, getRowOffsets, getVisibleRowIndices } = await jiti.import("@/lib/session-tree.ts");
 const { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH } = await jiti.import("@/lib/panel-layout.ts");
+const { isRunningSnapshot } = await jiti.import("@/lib/sidebar-session-filters.ts");
 
 const source = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
 const globalStyles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -457,6 +458,61 @@ test("the files show the composer bar's picker in one row below the sessions, as
   assert.match(filesPanel, /<span class="project-picker-label">Select project…<\/span>/);
 });
 
+test("the running poll does not publish idle on failure and accepts a later empty snapshot", async () => {
+  const effect = between("  useEffect(() => {\n    let stopped = false;\n    let timer:", ", [loadSessions, noteUiRevision]);");
+  const code = ts.transpileModule(`${effect});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const replies = [
+    new Response(null, { status: 503 }),
+    Response.json({ sessionListVersion: 1, runningSessionIds: [] }),
+    Response.json({ sessionListVersion: 1 }),
+  ];
+  const ref = (current) => ({ current });
+  let controllerCleanup;
+  let nextPoll;
+  let availability = "loading";
+  let ids = new Set();
+  let applied = 0;
+  const noop = () => {};
+  vm.runInNewContext(code, {
+    useEffect: (run) => { controllerCleanup = run(); },
+    fetch: async () => replies.shift(),
+    AbortController,
+    setTimeout: (callback) => { nextPoll = callback; return 1; },
+    clearTimeout: noop,
+    document: { visibilityState: "visible", addEventListener: noop, removeEventListener: noop },
+    RUNNING_SESSIONS_POLL_MS: 2500,
+    initialSummaryStartedAtRef: ref(null),
+    sessionListVersionRef: ref(1),
+    serverClockRef: ref(null),
+    runningObservedAtRef: ref({ latest: null }),
+    currentSuppressedCompletionSessionIdsRef: ref(new Set()),
+    runningPollAuthoritativeRef: ref(false),
+    noteRunningPoll: noop,
+    noteUiRevision: noop,
+    isRunningSnapshot,
+    sameIdsOr,
+    setRunningSessionIds: (update) => { applied++; ids = update(ids); },
+    setAwaitingInputSessionIds: noop,
+    setSubagentsActiveSessionIds: noop,
+    setRunningSnapshotAvailability: (update) => { availability = typeof update === "function" ? update(availability) : update; },
+  });
+  const flushed = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    await flushed();
+    assert.deepEqual([availability, applied], ["unavailable", 0]);
+
+    nextPoll();
+    await flushed();
+    assert.deepEqual([availability, applied, ids.size], ["ready", 1, 0]);
+
+    nextPoll();
+    await flushed();
+    assert.deepEqual([availability, applied], ["ready", 1], "a malformed refresh preserves the last valid snapshot");
+  } finally {
+    controllerCleanup();
+  }
+});
+
 test("the running poll keeps the same Set while the running ids stay the same", () => {
   const previous = new Set(["a", "b"]);
   assert.equal(sameIdsOr(previous, ["b", "a"]), previous);
@@ -465,6 +521,25 @@ test("the running poll keeps the same Set while the running ids stay the same", 
   assert.deepEqual([...sameIdsOr(previous, ["a", "c"])], ["a", "c"]);
   const empty = new Set();
   assert.equal(sameIdsOr(empty, []), empty);
+});
+
+test("replaying unread markers at hydration schedules cleanup only for covered marks", async () => {
+  const { unreadIdsOf, withoutReadMarks } = await jiti.import("@/lib/unread-markers.ts");
+  const effect = between("  const readAt = uiState.readAt;", "  // What the read triggers");
+  const readAt = { a: 10 };
+  const updaters = [];
+  for (const entries of [[], [], [["a", 11]], [["a", 10]]]) {
+    vm.runInNewContext(effect, {
+      uiState: { readAt }, unreadMarks: new Map(entries), unreadIdsOf, withoutReadMarks,
+      useMemo: (compute) => compute(), useEffect: (run) => run(),
+      setUnreadMarks: (update) => updaters.push(update),
+    });
+    assert.equal(updaters.length, entries[0]?.[1] === 10 ? 1 : 0);
+  }
+  const update = updaters[0];
+  assert.deepEqual([...update(new Map([["a", 10], ["b", 1]]))], [["b", 1]]);
+  const newer = new Map([["a", 11]]);
+  assert.equal(update(newer), newer);
 });
 
 test("a read or a mark in another tab reaches this one: the storage handler adopts that tab's write", async () => {
@@ -522,13 +597,22 @@ test("the favicon counts sessions that finished while the tab was hidden (#1484)
   );
 });
 
+test("the filter disclosure controls a hidden panel with two labeled selects and a reset", () => {
+  const html = render();
+  assert.match(html, /aria-label="Filter conversations"[^>]*aria-expanded="false" aria-controls="session-sidebar-filters"/);
+  assert.match(openingTag(html, "session-sidebar-filters"), /hidden=""[^>]*role="group"/);
+  assert.match(html, /<label>Last active<select><option value="all" selected="">All<\/option>.*Last 3 days<\/option><\/select><\/label>/);
+  assert.match(html, /<label>AI status<select><option value="all" selected="">All<\/option>.*Ended<\/option><\/select><\/label>/);
+  assert.match(html, /<button type="button">Clear filters<\/button>/);
+});
+
 test("every way of opening a session reveals its row through one effect keyed on the selected id (#1595)", () => {
   const effect = between("const mainTreeShown = ", "\n  // Fork (the row menu's F)");
   // The tree is on the page: its tab (or no tabs), no archive view and no search results over it.
   assert.match(effect, /\(stacked \|\| sidebarTab === "sessions"\)\s+&& !archiveView\s+&& !\(sessionSearchOpen && sessionSearchQuery\.trim\(\) !== ""\)/);
   // A new selection is noted once, and revealed once when the tree can show it.
   assert.match(effect, /if \(selectedSessionId !== openRevealSessionIdRef\.current\) \{/);
-  assert.match(effect, /if \(!sessionId \|\| loading \|\| !uiStateLoaded \|\| !sidebarPrefsRestored \|\| !mainTreeShown\) return;\n    openRevealRef\.current = null;/);
+  assert.match(effect, /if \(!sessionId \|\| loading \|\| filterAvailability !== "ready" \|\| !uiStateLoaded \|\| !sidebarPrefsRestored \|\| !mainTreeShown\) return;\n    openRevealRef\.current = null;/);
   assert.match(effect, /locateSessionRow\(\{/);
   // The folds are back first: the restore sets this flag in the same batch.
   assert.match(source, /if \(loadShowIgnoredFiles\(\)\) setShowIgnoredFiles\(true\);\n    setSidebarPrefsRestored\(true\);/);

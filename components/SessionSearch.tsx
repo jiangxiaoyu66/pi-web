@@ -8,8 +8,9 @@ import { sideChatHit } from "@/lib/session-search-hit";
 import type { SessionInfo } from "@/lib/types";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import type { SessionSearchResponse } from "@/lib/session-search";
+import type { SessionFilterAvailability } from "@/lib/sidebar-session-filters";
 
-export function SessionSearch({ open, query, children, selectedSessionId, onSelectSession, onSelectSideChat, sessions, archivedSessionIds, projectNames }: {
+export function SessionSearch({ open, query, children, selectedSessionId, onSelectSession, onSelectSideChat, sessions, archivedSessionIds, projectNames, matchesFilter, filterAvailability = "ready" }: {
   open: boolean;
   query: string;
   children: ReactNode;
@@ -23,6 +24,9 @@ export function SessionSearch({ open, query, children, selectedSessionId, onSele
   archivedSessionIds?: ReadonlySet<string>;
   /** The sidebar's project display names, by project key: a hit names its project like the tree's groups do. */
   projectNames?: Readonly<Record<string, string>>;
+  /** Client-side only: changing filters never issues another search request. */
+  matchesFilter?: (session: SessionInfo) => boolean;
+  filterAvailability?: SessionFilterAvailability;
 }) {
   const { t, locale } = useI18n();
   const [state, setState] = useState<{ query: string; response?: SessionSearchResponse; failed?: boolean }>({ query: "" });
@@ -60,17 +64,23 @@ export function SessionSearch({ open, query, children, selectedSessionId, onSele
     };
   }, [open, search]);
 
+  const results = filterAvailability === "ready" && response
+    ? (matchesFilter ? response.results.filter(({ session }) => matchesFilter(session)) : response.results)
+    : undefined;
+  const filterUnavailable = filterAvailability === "unavailable";
+
   return !open || !search ? children : (
-    <div className="min-h-20 flex-1 overflow-y-auto" aria-busy={!response && !failed}>
+    <div className="min-h-20 flex-1 overflow-y-auto" aria-busy={!results && !failed && !filterUnavailable}>
       <div role="status" className="px-3 py-2 text-xs text-text-muted">
-        {failed ? t("sidebar.sessionSearchFailed") : !response ? t("sidebar.sessionSearching")
-          : response.results.length === 0 ? t("sidebar.sessionSearchEmpty")
-          : t("sidebar.sessionSearchCount", { count: response.results.length })}
+        {failed ? t("sidebar.sessionSearchFailed") : filterUnavailable ? t("sidebar.sessionFiltersUnavailable")
+          : !results ? t(response ? "sidebar.loading" : "sidebar.sessionSearching")
+          : results.length === 0 ? t("sidebar.sessionSearchEmpty")
+          : t("sidebar.sessionSearchCount", { count: results.length })}
       </div>
-      {response?.truncated && (
+      {results && response?.truncated && (
         <div role="status" className="px-3 pb-2 text-xs text-text-muted">{t("sidebar.sessionSearchPartial")}</div>
       )}
-      {response?.results.map(({ session, entryId, blockIndex, titleMatch, before, match, after }) => {
+      {results?.map(({ session, entryId, blockIndex, titleMatch, before, match, after }) => {
         const side = session.relation?.kind === "side" ? session.relation : null;
         // A side chat's own title: its first message is the parent's question.
         const sideHit = side ? sideChatHit(session, sessions, t("agentSwitcher.sideChat")) : null;

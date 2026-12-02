@@ -225,6 +225,14 @@ export function SearchIcon(props: SidebarIconProps) {
   );
 }
 
+export function FilterIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <path d="M3 5h18l-7 8v5l-4 2v-7z" />
+    </SidebarIcon>
+  );
+}
+
 export function UploadIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>

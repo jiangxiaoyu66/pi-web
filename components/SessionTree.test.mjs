@@ -452,17 +452,19 @@ test("show more, empty groups, footer links and archive groups", () => {
   assert.match(rowMarkup(html, "footer-archived"), /<span class="session-tree-footer-label">Archived · 4<\/span><svg[^>]*class="session-tree-footer-chevron"/);
 });
 
-test("loading replaces the rows; the empty label shows only without session, group or archive-group rows", () => {
+test("loading replaces the rows; the empty label only shows without session rows or section headers", () => {
   const loading = render({ loading: true, rows: [groupRow(), ...footer], emptyLabel: "No sessions found" });
   assert.match(loading, /<div class="session-tree-message">Loading...<\/div>/);
   assert.deepEqual(renderedKeys(loading), []);
   assert.doesNotMatch(loading, /No sessions found/);
 
   const empty = render({ rows: footer, emptyLabel: "No sessions found" });
-  assert.match(empty, /<div class="session-tree-message">No sessions found<\/div><div class="session-tree-scroll scrollbar-subtle">/);
+  assert.match(empty, /<div class="session-tree-message" role="status">No sessions found<\/div><div class="session-tree-scroll scrollbar-subtle">/);
   assert.deepEqual(renderedKeys(empty), ["footer-open"]);
 
   assert.doesNotMatch(render({ rows: [groupRow(), ...footer], emptyLabel: "No sessions found" }), /No sessions found/);
+  const recentHeader = { kind: "recent-header", key: "recent:today", section: "today", count: 1, collapsed: true, running: 0, awaiting: 0, unread: 0 };
+  assert.doesNotMatch(render({ rows: [recentHeader, ...footer], emptyLabel: "No sessions found" }), /No sessions found/);
 
   const foldedArchive = render({
     rows: [
