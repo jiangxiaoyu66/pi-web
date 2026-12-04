@@ -344,6 +344,36 @@ test("cycleListIndex wraps in both directions", () => {
   assert.equal(cycleListIndex(-1, 4, 1), 0);
 });
 
+test("prompt optimization is an accessible icon button available without a session model", () => {
+  const key = "prompt-optimize-button-test";
+  const render = (extra) => renderToStaticMarkup(
+    React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+      onSend() {}, onAbort() {}, isStreaming: false, draftKey: key, ...extra,
+    })),
+  );
+  try {
+    for (const [text, model, disabled] of [
+      ["", { provider: "example", modelId: "model-a" }, true],
+      [" \n ", { provider: "example", modelId: "model-a" }, true],
+      ["Draft.", null, false],
+      ["Draft.", { provider: "example", modelId: "model-a" }, false],
+    ]) {
+      setDraft(key, { value: text, images: [] });
+      const html = render({ model });
+      const button = html.match(/<button[^>]*title="Optimize prompt"[^>]*>[\s\S]*?<\/button>/)?.[0];
+      assert.ok(button);
+      assert.match(button, /type="button"/);
+      assert.match(button, /aria-label="Optimize prompt"/);
+      assert.match(button, /<svg[^>]*aria-hidden="true"/);
+      assert.equal(/disabled=""/.test(button), disabled);
+      assert.doesNotMatch(html, /aria-label="Undo prompt optimization"/);
+    }
+    assert.doesNotMatch(render({ compact: true }), /title="Optimize prompt"/);
+  } finally {
+    clearDraft(key);
+  }
+});
+
 test("shows the follow-up shortcut in the button tooltip", () => {
   const html = renderToStaticMarkup(
     React.createElement(I18nProvider, null, React.createElement(ChatInput, {
@@ -719,6 +749,7 @@ test("locks built-in command submission until it settles", async () => {
     textareaRef: { current: null },
     document: { activeElement: {} },
     canClearBuiltinCommandInput,
+    invalidatePromptOptimize() {},
     clearInput() {},
     onBuiltinCommand: async () => new Promise((resolve) => { callback.resolve = resolve; }),
     setBuiltinCommandPending(value) { callback.pendingStates.push(value); },
@@ -795,7 +826,7 @@ function chatInputCallback(name, context) {
   }
   return new Script(ts.transpileModule(findCallback(source).getText(source), {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText).runInNewContext(context);
+  }).outputText).runInNewContext({ invalidatePromptOptimize() {}, ...context });
 }
 
 test("while a run streams, a bare /mcp opens Settings or is queued as before", async () => {

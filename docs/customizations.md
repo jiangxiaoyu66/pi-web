@@ -2,6 +2,14 @@
 
 分支、数据目录、启动及同步约定见 [Miro 工作流](miro-workflow.md)；本 Fork 的稳定主线是 `miro/main`，开发集成为 `miro/dev`。首次整理与 PiWeb 0.18.0 / Pi 1.6.0 升级的完整验收见 [升级记录](miro-upgrade-2026-11-25.md)：3820 项通过、0 失败、2 项原有跳过，并完成隔离真实 HTTP 重启与全部定制浏览器回归。下列各功能小节保留其阶段性专项证据，正式服务状态以部署回执为准。
 
+## 输入框提示词优化
+
+- **用途**：主聊天输入框旁提供魔法棒图标，只优化并替换草稿、不发送。成功后可撤回本次优化；人工继续编辑即清除撤回快照。编辑、发送、切换会话/模型/目录及卸载会取消请求并丢弃迟到结果，失败保留原文。
+- **设置与模型**：设置 → 常规 → 提示词优化，编辑全局优化指令，默认跟随当前会话模型，也可选固定模型；不改变会话默认模型。配置作为本 Fork 经用户批准的配置例外，保存在 agent dir 的 `settings.json` 的 `promptOptimize` 下，复用全局设置锁并保留其他键；不写项目配置。固定模型不要求会话已选模型。
+- **接入**：`hooks/usePromptOptimize.ts`、`components/ChatInput.tsx`、`components/PromptOptimizeSettings.tsx` 和 `SettingsPanel.tsx`；`/api/prompt-optimize`、`/api/prompt-optimize/settings` 及独立 `lib/prompt-optimize*.ts`。复用 SDK `ModelRuntime.completeSimple()` 和凭据处理，只发送指令与当前草稿，不带历史或附件、不创建 AgentSession、不写聊天记录。请求同源/体积校验，60 秒截止、无自动重试，截断或空回复不替换草稿；等待配置锁后再次检查取消信号，避免取消后的延迟写入。
+- **官方边界**：Pi 1.6.0 的扩展可以调用 `setEditorText`，但没有 Web 输入框行内按钮和设置小节的插槽，因此最小接入 Web UI，不修改扩展协议。2026-12-04 检索上游 Issues/PR 的 prompt optimize / prompt optimizer / prompt enhancement / prompt optimization：未确认同等功能；[PR #960](https://github.com/agegr/pi-web/pull/960) 为其他前端增强合集，已关闭、未合并，不能视为官方交付。上游提供等价按钮、撤回和模型/指令配置后可移除此定制。
+- **回归**：`lib/prompt-optimize.test.mjs`、`app/api/prompt-optimize/route.test.mjs`、`hooks/usePromptOptimize.test.mjs`、`components/PromptOptimizeSettings.test.mjs` 及 ChatInput/global settings/i18n 相邻测试。整合 120 项通过（含 UI `auto` 推理档位不直接传给 SDK 的契约回归），TypeScript 通过，全仓 ESLint 0 错误、4 条范围外既有警告。`e2e/prompt-optimize.mjs` 复用授权的 30143 临时服务，模型调用/会话使用隔离夹具，配置仅写临时 agentDir 并先用唯一标记核验服务目标；9 项浏览器检查通过，含撤回、迟到响应、真实配置保存、固定/跟随切换及 390px 布局，页面错误/非预期写入为空，产物在 `/tmp/pi-web-prompt-optimize-qa/`。原 `.next` 的 HMR 重载循环经备份缓存、重启本次临时服务解决，未改 30141/30142 服务。未据此宣称全量测试、真实付费模型调用或真机软键盘通过。
+
 ## 新会话顶部显示当前分支
 
 - 新会话上下文栏只要有分支就显示，包含仓库子目录；没有分支（非 Git、detached HEAD 或尚未取得有效列表）则隐藏。子目录仅显示文本，不提供 worktree 菜单。

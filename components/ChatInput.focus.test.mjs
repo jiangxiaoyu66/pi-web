@@ -64,6 +64,7 @@ function composer({ focused = true } = {}) {
       scope.storedDraftHolds.push(hold);
       return () => { hold.released = true; };
     },
+    invalidatePromptOptimize() {},
     canClearBuiltinCommandInput: (value, count, submitted) => value === submitted && count === 0,
     clearInput() { scope.valueRef.current = ""; },
     onBuiltinCommand: () => new Promise((done, fail) => { resolve = done; reject = fail; }),

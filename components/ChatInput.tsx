@@ -32,6 +32,8 @@ import { DismissButton } from "./DismissButton";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useI18n } from "@/hooks/useI18n";
+import { usePromptOptimize } from "@/hooks/usePromptOptimize";
+import { promptOptimizeStyles as optimizeStyles } from "./PromptOptimize.styles";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import type { ToolPreset } from "@/lib/tool-presets";
@@ -830,6 +832,19 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   valueRef.current = value;
   attachedImagesRef.current = attachedImages;
 
+  const promptOptimize = usePromptOptimize({
+    text: value, draftKey, cwd, model, thinkingLevel,
+    getText: () => valueRef.current,
+    replaceText: (text) => {
+      valueRef.current = text;
+      setValue(text);
+      setAtQuery(null);
+      setHistoryMenuOpen(false);
+    },
+    failureMessage: t("chat.promptOptimizeFailed"),
+  });
+  const invalidatePromptOptimize = promptOptimize.invalidate;
+
   useImperativeHandle(ref, () => ({
     setText(text: string) {
       const ta = textareaRef.current;
@@ -1101,6 +1116,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   }, []);
 
   const clearInput = useCallback(() => {
+    invalidatePromptOptimize();
     valueRef.current = "";
     setValue("");
     setAtQuery(null);
@@ -1111,7 +1127,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
-  }, [clearImages, draftKey]);
+  }, [clearImages, draftKey, invalidatePromptOptimize]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
@@ -1219,6 +1235,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const runBuiltinCommand = useCallback(async (msg: string): Promise<boolean> => {
     if (attachedImages.length || !msg.startsWith("/") || !onBuiltinCommand) return false;
     if (builtinCommandPendingRef.current) return true;
+    invalidatePromptOptimize();
     builtinCommandFocusRef.current = document.activeElement === textareaRef.current ? textareaRef.current : null;
     builtinCommandPendingRef.current = true;
     setBuiltinCommandPending(true);
@@ -1235,11 +1252,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       builtinCommandPendingRef.current = false;
       setBuiltinCommandPending(false);
     }
-  }, [attachedImages.length, clearInput, onBuiltinCommand]);
+  }, [attachedImages.length, clearInput, onBuiltinCommand, invalidatePromptOptimize]);
 
   const handleSend = useCallback(async () => {
     const msg = value.trim();
     if (!msg && !attachedImages.length) return;
+    invalidatePromptOptimize();
     onAudioUnlock?.();
     const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(msg);
     if (builtinAllowed && await runBuiltinCommand(msg)) return;
@@ -1247,7 +1265,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (isStreaming && !(msg.startsWith("!") && !attachedImages.length)) return;
     clearInput();
     onSend(msg, attachedImages.length ? attachedImages : undefined);
-  }, [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
+  }, [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock, invalidatePromptOptimize]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -2469,6 +2487,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             aria-label={compact ? t("chat.askInSideChat") : undefined}
             value={value}
             onChange={(e) => {
+              invalidatePromptOptimize();
               valueRef.current = e.target.value;
               setValue(e.target.value);
               setHistoryMenuOpen(false);
@@ -2517,6 +2536,29 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             }}
           />
 
+          {!compact && (
+            <div style={optimizeStyles.actions}>
+              <button
+                type="button"
+                className="text-text-muted hover:bg-bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-accent disabled:text-text-dim disabled:cursor-not-allowed cursor-pointer"
+                style={{ ...optimizeStyles.button, width: controlSize, height: controlSize }}
+                title={t(promptOptimize.loading ? "chat.promptOptimizing" : "chat.promptOptimize")}
+                aria-label={t(promptOptimize.loading ? "chat.promptOptimizing" : "chat.promptOptimize")}
+                aria-busy={promptOptimize.loading}
+                disabled={!value.trim() || promptOptimize.loading || modelSwitching}
+                onClick={() => { void promptOptimize.optimize(); }}
+              >
+                <svg className={promptOptimize.loading ? "animate-spin" : undefined} width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {promptOptimize.loading ? <path d="M21 12a9 9 0 1 1-9-9" /> : <><path d="m4 17 10-10 3 3L7 20zM11 10l3 3M5 3v4M3 5h4M19 2v4M17 4h4" /></>}
+                </svg>
+              </button>
+              {promptOptimize.canUndo && (
+                <button type="button" className="text-text-muted hover:bg-bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-accent cursor-pointer" style={{ ...optimizeStyles.button, width: controlSize, height: controlSize }} title={t("chat.promptOptimizeUndo")} aria-label={t("chat.promptOptimizeUndo")} onClick={promptOptimize.undo}>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 10h11a6 6 0 0 1 0 12M3 10l5-5M3 10l5 5" /></svg>
+                </button>
+              )}
+            </div>
+          )}
           {isStreaming && !bashMode ? (
             <div style={{ display: "flex", alignItems: "stretch", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
               {onSideChat && (
@@ -2632,6 +2674,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
              {t("chat.shell")} · {bashExcluded ? t("chat.outputLocal") : t("chat.outputModel")}
           </div>
         )}
+
+        {promptOptimize.error && <div role="alert" style={optimizeStyles.error}>{promptOptimize.error}</div>}
 
         {/* Bottom bar: left | center (context) | right */}
         {!compact && <div className="chat-input-controls" style={{
