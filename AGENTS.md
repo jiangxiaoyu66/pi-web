@@ -2,23 +2,24 @@
 
 ## Miro Fork
 
-This checkout is PiWeb Miro. Read [docs/miro-workflow.md](docs/miro-workflow.md) before branch, release, or startup work. `miro/main` is the stable runtime branch, `miro/dev` is development, and `sync/*` validates upstream merges. The stable launcher is `bash bin/miro-start.sh`; do not replace the fork with a global npm update. MCP categories intentionally use an independent agent-directory JSON file as a user-approved fork exception to upstream configuration policy. Never commit `.pi/mcp.json` or `.pi/pi-cast/`.
+This checkout is PiWeb Miro. Read [docs/miro-workflow.md](docs/miro-workflow.md) before branch, release, or startup work. `miro/main` is the stable release branch, `miro/dev` is development, and `sync/*` validates upstream merges. Stable runtime uses the independently installed production package through `local.pi-web` → `~/.local/libexec/pi-web-start.sh` on port 30141. `bin/miro-start.sh` is a legacy source-dev entry, not the stable launcher; do not replace the fork with a global npm update. MCP categories intentionally use an independent agent-directory JSON file as a user-approved fork exception to upstream configuration policy. Never commit `.pi/mcp.json` or `.pi/pi-cast/`.
 
 ## Quick Start
 
 ```bash
-npm run dev   # port 30141
+# After development location and service startup are authorized; manage via Herdr.
+node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 30142
 ```
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
 
-**Never run `next build` during dev**: it pollutes `.next/` and breaks `npm run dev`.
+`npm run dev` still hardcodes 30141; use the explicit development command above to avoid the stable runtime. **Never run `next build` during dev**: it pollutes `.next/` and breaks the active dev server.
 
 ### Dev server troubleshooting
 
-- First run `lsof -nP -iTCP:30141 -sTCP:LISTEN` and reuse a healthy Pi Web process. A second `next dev` on another port is no workaround: both contend for `.next/dev/lock`.
+- First run `lsof -nP -iTCP:30142 -sTCP:LISTEN` (or the confirmed development port) and reuse a healthy dev process for this source directory; do not treat the independent stable runtime on 30141 as the dev server. A second `next dev` on another port is no workaround: both contend for `.next/dev/lock`.
 - A browser-only `Module ... factory is not available` overlay usually means that tab has a stale Turbopack/HMR graph, not a broken server or source. Use the browser's explicit reload, then compare the server log and a direct HTTP/API request.
-- Restart only when the failure reproduces from a fresh page and the server-side checks fail too: stop that exact dev process gracefully, move `.next` into a `mktemp -d` backup, restart with `npm run dev`.
+- Restart only when the failure reproduces from a fresh page and the server-side checks fail too: stop that exact dev process gracefully, move `.next` into a `mktemp -d` backup, restart through Herdr with the explicitly confirmed development port after obtaining service restart authorization.
 - Never fall back to `next dev --webpack`: the dev graph can fail on `undici` imports such as `node:console`. Development uses Turbopack.
 - `next dev` may append a generated `BEGIN:nextjs-agent-rules` block to `AGENTS.md`. It is tooling output: check `git status` and keep it out of unrelated commits.
 

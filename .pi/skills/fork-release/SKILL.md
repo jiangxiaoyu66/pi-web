@@ -10,19 +10,13 @@ compatibility: 需要 Git、Node.js >= 22.19、已登录的 gh（修改 workflow
 
 ## 环境双轨约定
 
-| 维度 | 稳定版（日常使用 / 生产模式） | 开发版（改代码调试） |
-| --- | --- | --- |
-| **目录** | `~/.local/share/pi-web-stable/current`（独立目录，避开 `~/Documents` 的 macOS TCC 限制） | `~/Documents/我的AI搭子/pi-web`（源码仓库） |
-| **分支/来源** | GitHub Release 产物 `pi-web-miro.tgz`（`miro/main` 打包） | `miro/dev` 或独立需求/同步分支 |
-| **运行模式** | 打包后的生产模式（`bin/pi-web.js` → `next start`） | 开发模式（`next dev`） |
-| **端口** | `0.0.0.0:30141` | `127.0.0.1:30142`（或其他非 30141 端口） |
-| **管理方式** | macOS `launchd` 服务 `local.pi-web` 自动守护 | 需要开发时手动在终端启停 |
+当前部署事实、启动链路和只读核实快照统一维护在 [docs/miro-workflow.md「启动与运行隔离」](../../../docs/miro-workflow.md#启动与运行隔离)：稳定版独立安装生产包，使用 `0.0.0.0:30141`；开发版使用 `127.0.0.1:30142` 或已确认空闲的非 30141 端口。
 
-> 严禁把 `launchd` 后台服务直接指向 `~/Documents` 下的 `next dev`：既会因 macOS TCC 限制报 `Operation not permitted`（exit 126），又会被仓库切分支/改代码触发热重载打断日常会话。
+不要将 `launchd` 指向源码 `next dev`：源码热重载、切分支和 macOS TCC 都可能影响日常服务。仓库 `bin/miro-start.sh` 仍是占用 30141 的旧源码入口；`npm run dev` 也仍使用 30141，均不作为双轨开发命令。
 
 ## 边界与授权
 
-- 只读检查（`git status`、`gh run list`、`gh release list`、`lsof`、读日志）可直接执行。
+- 服务检查前先读 `herdr` Skill；只读检查（`git status`、`gh run list`、`gh release list`、`lsof`）不授权任何变更。不读取私有环境文件、认证存储、密钥或完整进程环境；查看服务配置和日志时仅输出必要且脱敏的字段。
 - 涉及以下变更操作前需明确获准，且不相互默认授权：`git commit`、`git push`、打并推送 `miro-v*` tag、切换/重启本机 `30141` 稳定版服务、终止用户终端里的进程。
 - 不强推（`git push --force`）、不 `reset --hard`、不在脏工作区或非 `miro/main` 分支上直接打稳定版 tag。
 - 打包产物默认由 GitHub Actions（`.github/workflows/miro-release.yml`）在云端构建并发布到 GitHub Releases；仅在离线或应急时使用本地 `npm run build && npm pack` 产物安装。
@@ -71,6 +65,8 @@ compatibility: 需要 Git、Node.js >= 22.19、已登录的 gh（修改 workflow
 
 ### 场景 B：本机（或其他机器）安装 / 升级稳定版
 
+以下安装命令会修改磁盘、切换 `current`，并在服务已加载时重启后台 30141；必须先取得这些操作的明确授权。脚本当前只检查入口文件和 `.next` 是否存在，不自动核验 `SHA256SUMS.txt`；下载包应先核对来源及校验和，未核验时明确记录，不能宣称完整性已验证。
+
 - **本机一键更新到最新 `miro-latest` 并重启后台 `30141`**：
   ```bash
   ~/.local/libexec/pi-web-install-release.sh
@@ -107,10 +103,10 @@ compatibility: 需要 Git、Node.js >= 22.19、已登录的 gh（修改 workflow
 
 ### 场景 D：开发调试与故障排查
 
-- **启动开发模式**（不占 `30141`，不碰稳定版）：
+- **启动开发模式**（先确认开发位置并取得服务启动授权，按 Herdr 约定在前台执行；同一源码目录不重复启动，不占 `30141`）：
   ```bash
   cd ~/Documents/我的AI搭子/pi-web
-  npx next dev -H 127.0.0.1 -p 30142
+  node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 30142
   ```
 - **排查 `30141` 无法访问或未切换**：
   1. 检查 `30141` 监听进程与工作目录：`lsof -nP -iTCP:30141 -sTCP:LISTEN`（如果被手动终端进程占用，`pi-web-start.sh` 会礼貌等待而不强杀，停掉手动进程后 15 秒内后台会自动接管）。

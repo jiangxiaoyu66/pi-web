@@ -31,6 +31,22 @@
 /.pi/mcp.json
 /.pi/pi-cast/
 
+# Local project overrides, session analysis and plans
+/.pi/miro-project-overrides.json
+/.pi/analysis/
+/.pi/plans/
+/agent-desktop
+
+# Local review reports and UI previews
+/docs/ai-collaboration-review.md
+/docs/qa-shared/2026-12-01-subagent-discovery-repair.md
+/docs/qa-shared/project-capabilities/oneai-capability-1440.png
+/docs/qa-shared/project-capabilities/oneai-capability-390.png
+/docs/prototypes/project-capabilities.html
+/public/miro/project-capabilities.html
+/demo/public/skill-overview-preview.html
+/demo/public/skill-read-preview.html
+
 # debug
 npm-debug.log*
 yarn-debug.log*
