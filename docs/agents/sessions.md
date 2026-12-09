@@ -254,6 +254,13 @@ New sessions and the files tab ("the files tab" here is the files section below 
 - A status with nothing visible (empty after stripping ANSI) gets no cell. Touch screens get 44px cells (widget triggers included) only when the bar has a command button.
 - Statuses exist only while the session's wrapper is alive, so a fresh chat or a session nobody has prompted yet shows no cells (and no buttons) until its first message.
 
+## Fork question form (`extensions/ask-user-form/`, `components/MiroQuestionForm.tsx`)
+- `ask_user_form` is an opt-in test tool alongside the unchanged `ask_user_web`. The AI selects the initial `form` or `wizard` mode; both use the same question/result schema. User mode changes keep component-local drafts; refresh does not preserve unsubmitted answers.
+- This extension owns a versioned private frame in the first raw custom `lines` item and a response frame in the existing custom input string. Parse before ANSI normalization, which removes invisible lines. No Pi extension UI fields or RPC lifecycle changes are needed. Unknown/invalid frames retain the ANSI panel; its readable fallback accepts C for standard dialogs and Escape for cancellation.
+- Validate question IDs, types, options, frame sizes and submitted answers on both sides. `false` and explicit empty multi-select are answers, not skipped questions. Unanswered confirms never default to false. Stop exceptions must propagate; only a custom factory that was never called indicates unsupported custom UI and permits automatic fallback.
+- Markdown line preservation is local to paragraph text (`white-space: pre-line`), not the whole renderer: pre-wrap on its root also preserves generated HTML whitespace and creates large gaps around lists and code fences. Keep ordinary extension dialogs and generic ANSI rendering unchanged.
+- Source deployment and upstream/removal evidence: [customizations.md](../customizations.md#独立问题表单测试版). Protocol/extension regressions: `lib/miro-question-form.test.mjs`; standard custom Stop/queue regressions remain in their existing tests.
+
 ## Message list props stay stable (`components/ChatWindow.tsx`)
 - ChatWindow re-renders on every chat update (streamed chunks aside, see below): tool results, notices, statuses, and each render an extension's custom panel sends (one or two per key typed into it). `MessageView` and `MarkdownBody` are `memo`'d, so each prop the list hands them keeps its identity while the transcript is unchanged: `toolResultsMap` is memoized, and a grouped turn's answer and process copies and its written-files list come from `getFinalAnswerViews()` / `keepWrittenFiles()` (`lib/turn-views.ts`), cached per stored message. Copies built inline re-ran every visible answer's markdown per keystroke (#1005).
 

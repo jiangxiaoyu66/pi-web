@@ -15,6 +15,8 @@ import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
 import { dropMentionText, splitDroppedItems, uploadFiles, type DroppedItem } from "@/lib/file-upload-client";
 import { MessageView } from "./MessageView";
 import { MarkdownBody } from "./MarkdownBody";
+import { MiroQuestionForm } from "./MiroQuestionForm";
+import { encodeQuestionResponse, parseQuestionFrame } from "../extensions/ask-user-form/protocol";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type ChatInputHandle } from "./ChatInput";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
@@ -1990,16 +1992,26 @@ function ExtensionDialog({
 
 type ExtensionCustomRequest = Extract<ExtensionUiRequest, { method: "custom" }>;
 
-function ExtensionCustomPanel({
-  request,
-  waitingCount,
-  onInput,
-}: {
+type ExtensionCustomPanelProps = {
   request: ExtensionCustomRequest;
   /** Further custom panels queued behind this one; each opens after this one closes. */
   waitingCount: number;
   onInput: (request: ExtensionCustomRequest, data: string) => void;
-}) {
+};
+
+function ExtensionCustomPanel({ request, waitingCount, onInput }: ExtensionCustomPanelProps) {
+  const form = parseQuestionFrame(request.lines);
+  if (form) return <MiroQuestionForm
+    key={request.id}
+    form={form}
+    waitingCount={waitingCount}
+    onSubmit={(result) => onInput(request, encodeQuestionResponse(result))}
+    onCancel={() => onInput(request, "\x03")}
+  />;
+  return <AnsiExtensionCustomPanel request={request} waitingCount={waitingCount} onInput={onInput} />;
+}
+
+function AnsiExtensionCustomPanel({ request, waitingCount, onInput }: ExtensionCustomPanelProps) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
