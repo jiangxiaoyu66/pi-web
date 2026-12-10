@@ -59,7 +59,7 @@ export function createMcpCategoriesClient(options: {
       // Dev-server error/not-found pages are HTML, not category data. Only a
       // read is safe to retry: a failed POST response may already have committed.
       if (/^\s*</.test(text)) {
-        if (!body && retryHtml) return request(undefined, false);
+        if (!body && retryHtml) return await request(undefined, false);
         throw new Error(`Expected category JSON, received HTML (HTTP ${response.status})`);
       }
       let value: unknown;

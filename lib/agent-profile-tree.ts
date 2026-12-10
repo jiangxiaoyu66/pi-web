@@ -16,8 +16,8 @@ const roleDirectories = new Set([
 ]);
 
 /** Localize known role labels without changing source paths or group identities. */
-export function agentDirectoryLabel(label: string, translate: (key: string) => string): string {
-  return roleDirectories.has(label) ? translate(`agents.directory.${label}`) : label;
+export function agentDirectoryLabel(label: string, translate: import("./i18n/types").Translate): string {
+  return roleDirectories.has(label) ? translate(`agents.directory.${label}` as import("./i18n/types").MessageKey) : label;
 }
 
 /** Display only: directories come exclusively from discovered sources. */

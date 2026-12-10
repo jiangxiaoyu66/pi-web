@@ -69,6 +69,7 @@ for (const options of [{ requested: false }, { modal: true }, { otherFocus: true
 
 test("only the main ChatWindow reports readiness after loading and extension UI", () => {
   const chat = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-  assert.match(chat, /if \(!panel && !loading && !error && !extensionDialog && !extensionCustomUi\)\s*\{\s*onComposerReady\?\.\(\)/);
+  assert.match(chat, /if \(!panel && !loading && !error && !extensionUiWaiting\)\s*\{\s*onComposerReady\?\.\(\)/);
+  assert.match(chat, /const extensionUiWaiting = Boolean\(extensionDialog \|\| extensionCustomUi \|\| webCardWaits.size > 0\)/);
   assert.match(text, /onComposerReady=\{handleComposerReady\}/);
 });

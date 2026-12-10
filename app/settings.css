@@ -326,7 +326,7 @@
 }
 
 .config-sidebar-group-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .config-sidebar-item {
@@ -347,7 +347,6 @@
   font-size: 12px;
   font-weight: 400;
   text-align: left;
-  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .config-sidebar-item:not(:disabled):hover,
@@ -414,6 +413,88 @@
 .models-sidebar-sort-button:disabled {
   cursor: default;
   opacity: 0.35;
+}
+
+.models-sidebar-select-button {
+  flex-shrink: 0;
+  height: 30px;
+  margin-right: 2px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.models-sidebar-select-button:not(:disabled):hover,
+.models-sidebar-select-button:not(:disabled):focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.models-sidebar-select-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.models-sidebar-select-button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.models-sidebar-selection-footer {
+  gap: 2px;
+}
+
+.models-sidebar-selection-action {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.models-sidebar-selection-action.is-grow {
+  flex: 1;
+  padding-left: 8px;
+  text-align: left;
+}
+
+.models-sidebar-selection-action:not(:disabled):hover,
+.models-sidebar-selection-action:not(:disabled):focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.models-sidebar-selection-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.models-sidebar-selection-action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.models-sidebar-selection-action.is-danger:not(:disabled) {
+  color: var(--danger);
+}
+
+.models-sidebar-selection-action.is-danger:not(:disabled):hover,
+.models-sidebar-selection-action.is-danger:not(:disabled):focus-visible {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger);
+}
+
+.models-sidebar-indented-item.is-model-selected {
+  background: var(--bg-selected);
 }
 
 .models-sidebar-add-item {
@@ -548,7 +629,7 @@
 }
 
 .enabled-models-switch-error {
-  color: #ef4444;
+  color: var(--danger);
   font-size: 11px;
 }
 
@@ -576,7 +657,7 @@
   padding: 7px 9px;
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: 5px;
-  color: #ef4444;
+  color: var(--danger);
   font-size: 11px;
   line-height: 1.4;
 }
@@ -645,7 +726,7 @@
 }
 
 .model-context-input::placeholder { color: var(--text-dim); }
-.model-context-input[aria-invalid="true"] { border-color: #ef4444; }
+.model-context-input[aria-invalid="true"] { border-color: var(--danger); }
 .model-context-input:disabled { opacity: 0.6; }
 
 .enabled-models-row-text {
@@ -735,7 +816,7 @@
 }
 
 .agents-feature-copy > .agents-feature-reload-notice {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .agents-feature-actions {
@@ -773,7 +854,7 @@
 }
 
 .config-sidebar-message.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .config-sidebar-message.is-empty {
@@ -1100,7 +1181,7 @@
 }
 
 .config-detail-grid-value.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .config-detail-grid-value.is-mono {
@@ -1240,7 +1321,7 @@
 }
 
 .config-add-source-error {
-  color: #ef4444;
+  color: var(--danger);
   font-size: 12px;
   white-space: pre-wrap;
 }
@@ -1332,11 +1413,11 @@
 }
 
 .skill-update-status.is-success {
-  color: #16a34a;
+  color: var(--success);
 }
 
 .skill-update-status.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .skill-description {
@@ -1358,7 +1439,7 @@
 }
 
 .skill-instructions-status.is-error {
-  color: #ef4444;
+  color: var(--danger);
   overflow-wrap: anywhere;
 }
 
@@ -1387,11 +1468,11 @@
 }
 
 .config-footer-status-summary.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .config-footer-status-summary.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .config-footer-status-details summary {
@@ -1435,7 +1516,6 @@
   letter-spacing: 0;
   line-height: 1;
   white-space: nowrap;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .config-button-default {
@@ -1466,7 +1546,7 @@
 .config-button-danger {
   border-color: rgba(239, 68, 68, 0.35);
   background: rgba(239, 68, 68, 0.06);
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .config-button-ghost {
@@ -1503,7 +1583,7 @@
 }
 
 .config-button-primary.is-success {
-  border-color: #16a34a;
+  border-color: var(--success);
   background: #16a34a;
   animation: saved-pop 0.45s ease;
 }
@@ -1745,7 +1825,6 @@
   font-size: 12px;
   font-weight: 400;
   white-space: nowrap;
-  transition: color 0.15s ease;
 }
 
 .settings-section-tab::after {
@@ -2307,7 +2386,7 @@
 
 .settings-general-error {
   margin: 8px 0 0;
-  color: #ef4444;
+  color: var(--danger);
   font-size: 11px;
 }
 
@@ -2427,6 +2506,11 @@
     font-size: 12px;
   }
 
+  .config-split-view[data-pane] :is(.models-sidebar-select-button, .models-sidebar-selection-action) {
+    height: 44px;
+    font-size: 12px;
+  }
+
   .config-split-view[data-pane] .config-sidebar-group-label {
     padding-top: 10px;
     font-size: 11px;
@@ -2468,11 +2552,11 @@
 }
 
 .mcp-sidebar-badge.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .mcp-sidebar-badge.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .mcp-sidebar-group-empty {
@@ -2529,7 +2613,7 @@
 }
 
 .mcp-config-line.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 /* Secondary lines keep the pane's one text size; only the color steps back. */
@@ -2538,7 +2622,7 @@
 }
 
 .mcp-config-line.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .mcp-config-state {
@@ -2555,11 +2639,11 @@
 }
 
 .mcp-config-state.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .mcp-config-state.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .mcp-config-chips {
@@ -2732,11 +2816,11 @@ select.mcp-add-input {
 }
 
 .mcp-add-note.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .mcp-add-note.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .mcp-add-field {
@@ -2844,7 +2928,7 @@ select.mcp-add-input {
   max-height: 30vh;
   padding: 0 18px 10px;
   overflow: auto;
-  color: #ef4444;
+  color: var(--danger);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -2925,7 +3009,7 @@ select.mcp-add-input {
 }
 
 .project-trust-mcp-line.is-warning {
-  color: #d97706;
+  color: var(--warning);
 }
 
 .project-trust-mcp-line.is-dim {

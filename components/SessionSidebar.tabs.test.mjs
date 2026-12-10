@@ -86,7 +86,8 @@ test("the files tab's keys: the folder's five, then the tree's two views, always
     "Open workspace terminal",
     "Open in file manager",
     "Open in editor…",
-    "Upload files to project root",
+    "Upload to project root expanded=false",
+    "New folder",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",
@@ -95,14 +96,15 @@ test("the files tab's keys: the folder's five, then the tree's two views, always
   assert.match(row, /title="Show ignored files" aria-label="Show ignored files" aria-pressed="false" class="sidebar-tool-button sidebar-files-views-start"/);
   assert.equal((row.match(/sidebar-files-views-start/g) ?? []).length, 1);
   // Their icons stay 14px here (the section header row's are 13px).
-  assert.deepEqual([...row.matchAll(/<svg width="(\d+)" height="(\d+)"/g)].map((match) => `${match[1]}x${match[2]}`), Array(7).fill("14x14"));
+  assert.deepEqual([...row.matchAll(/<svg width="(\d+)" height="(\d+)"/g)].map((match) => `${match[1]}x${match[2]}`), Array(8).fill("14x14"));
 
   // Without a terminal (no onOpenTerminal) the other six stay; the files
   // tab leaves it out where the row below the sessions disables it.
   assert.deepEqual(keyLabels(actionsRow(render({ selectedCwd: "/work/alpha" }))), [
     "Open in file manager",
     "Open in editor…",
-    "Upload files to project root",
+    "Upload to project root expanded=false",
+    "New folder",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",
@@ -112,7 +114,7 @@ test("the files tab's keys: the folder's five, then the tree's two views, always
   assert.doesNotMatch(render(), /sidebar-files-actions/);
 });
 
-test("all seven tab keys and their gaps fit the narrowest sidebar", async () => {
+test("all eight tab keys and their gaps fit the narrowest sidebar", async () => {
   const css = await readFile(new URL("../app/sidebar.css", import.meta.url), "utf8");
   const { SIDEBAR_MIN_WIDTH } = await jiti.import("@/lib/panel-layout");
   const rule = (selector) => css.slice(css.indexOf(`\n${selector} {`)).split("}")[0];
@@ -120,5 +122,5 @@ test("all seven tab keys and their gaps fit the narrowest sidebar", async () => 
   const min = value(".sidebar-tool-button", "min-width");
   const gap = value(".sidebar-files-actions", "gap");
   const padding = value(".sidebar-files-head", "padding");
-  assert.ok(7 * min + 6 * gap <= SIDEBAR_MIN_WIDTH - 1 - 2 * padding);
+  assert.ok(8 * min + 7 * gap <= SIDEBAR_MIN_WIDTH - 1 - 2 * padding);
 });

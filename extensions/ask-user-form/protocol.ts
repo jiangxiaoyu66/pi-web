@@ -1,8 +1,6 @@
-// Private render/input frames for this extension, not additions to Pi's UI API.
-export const QUESTION_FRAME_PREFIX = "\x1b]777;pi-web.ask-user-form;";
-const FRAME_END = "\x07";
-const RESPONSE_PREFIX = "pi-web.ask-user-form.response:";
-const MAX_FRAME_LENGTH = 128 * 1024;
+// Shared form/result validation. UI transport is the official ADR 0008 custom card.
+// Domain limit stays independent of the host transport and applies in the CLI too.
+const MAX_QUESTION_JSON_CHARS = 128 * 1024;
 export const MAX_QUESTIONS = 8;
 export const MAX_TEXT_LENGTH = 16 * 1024;
 
@@ -49,7 +47,7 @@ export function validateQuestionForm(value: unknown): QuestionForm {
   for (const q of value.questions) {
     if (!isRecord(q)) throw new Error("问题格式错误");
     text(q.id, "id");
-    if (ids.has(q.id) || ["__proto__", "constructor", "prototype"].includes(q.id)) throw new Error("问题 id 重复或无效");
+    if (q.id.length > 128 || ids.has(q.id) || ["__proto__", "constructor", "prototype"].includes(q.id)) throw new Error("问题 id 重复或无效");
     ids.add(q.id);
     text(q.title, "title");
     if (!["select", "multiselect", "input", "editor", "confirm"].includes(q.type as string)) throw new Error("未知题型");
@@ -62,29 +60,15 @@ export function validateQuestionForm(value: unknown): QuestionForm {
     }
   }
   // Enforce the same size bound on producer and consumer.
-  if (JSON.stringify(value).length > MAX_FRAME_LENGTH) throw new Error("问题表单过长");
+  if (JSON.stringify(value).length > MAX_QUESTION_JSON_CHARS) throw new Error("问题表单过长");
   // SAFETY: the checks above validate every required and optional QuestionForm field;
   // TypeScript cannot narrow a validated Record and its nested array to the interface.
   return value as unknown as QuestionForm;
 }
 
-export function encodeQuestionFrame(form: QuestionForm): string {
-  const json = JSON.stringify(validateQuestionForm(form)).replace(/\x1b/g, "\\u001b").replace(/\x07/g, "\\u0007");
-  return QUESTION_FRAME_PREFIX + json + FRAME_END;
-}
-export function parseQuestionFrame(lines: readonly string[]): QuestionForm | null {
-  const first = lines[0];
-  if (!first?.startsWith(QUESTION_FRAME_PREFIX) || !first.endsWith(FRAME_END) || first.length > MAX_FRAME_LENGTH + 64) return null;
-  try {
-    return validateQuestionForm(JSON.parse(first.slice(QUESTION_FRAME_PREFIX.length, -FRAME_END.length)));
-  } catch {
-    return null;
-  }
-}
-
 export function validateQuestionResult(form: QuestionForm, value: unknown): QuestionResult {
   validateQuestionForm(form);
-  if (JSON.stringify(value)?.length > MAX_FRAME_LENGTH) throw new Error("答案总长度超出限制");
+  if ((JSON.stringify(value)?.length ?? 0) > MAX_QUESTION_JSON_CHARS) throw new Error("答案总长度超出限制：序列化后的 JSON 上限为 128 Ki 字符，尚未提交。");
   if (!isRecord(value) || !isRecord(value.answers) || !isRecord(value.notes) || Object.keys(value.notes).length !== 0 || !Array.isArray(value.skipped)) {
     throw new Error("答案格式错误");
   }
@@ -117,11 +101,4 @@ export function validateQuestionResult(form: QuestionForm, value: unknown): Ques
     answers[q.id] = answer as string | boolean | string[];
   }
   return { answers, notes: {}, skipped };
-}
-export function encodeQuestionResponse(result: QuestionResult): string {
-  return RESPONSE_PREFIX + JSON.stringify(result);
-}
-export function parseQuestionResponse(form: QuestionForm, data: string): QuestionResult | null {
-  if (!data.startsWith(RESPONSE_PREFIX) || data.length > MAX_FRAME_LENGTH + RESPONSE_PREFIX.length) return null;
-  return validateQuestionResult(form, JSON.parse(data.slice(RESPONSE_PREFIX.length)));
 }

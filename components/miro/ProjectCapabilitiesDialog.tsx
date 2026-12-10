@@ -38,7 +38,7 @@ const kindLabel: Record<CapabilityKind, string> = { Skill: '技能', 子代理: 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const statusText = (row: CapabilityRow) => row.inactive === 'shadowed' ? '同名来源优先，当前条目不可用' : row.inactive === 'untrusted' ? '项目未受信任，当前条目不可用' : row.excluded ? '已安装 · 被 Pi 配置排除' : row.enabled ? '已启用' : '已停用';
 const treeRow = (row: CapabilityRow) => ({ ...row, ...(row.kind === 'Skill' ? { enabled: !row.excluded && !row.inactive, canToggle: !row.inactive } : {}), statusText: statusText(row), sourceText: row.source });
-function displayTree(node: CapabilityGroupNode<CapabilityRow>, translate: (key: string) => string): CapabilityGroupNode<ReturnType<typeof treeRow>> {
+function displayTree(node: CapabilityGroupNode<CapabilityRow>, translate: import("@/lib/i18n/types").Translate): CapabilityGroupNode<ReturnType<typeof treeRow>> {
   const label = node.id.startsWith('子代理:directory:') ? agentDirectoryLabel(node.label, translate)
     : node.nodeKind === 'scope' && node.label === '继承自全局' ? '全局来源' : node.label;
   return { ...node, label, leaves: node.leaves.map(treeRow), allRows: node.allRows.map(treeRow), children: node.children.map(child => displayTree(child, translate)) };

@@ -118,8 +118,8 @@ test("all media/document/text toolbars and both sidebar layouts retain editor wi
 test("file rows preserve preview, download, mention, directory expansion and keyboard access; tags use real file paths", () => {
   const tree = source("./FileExplorer.tsx");
   for (const pattern of [/useEditorActions\(\{ path: node.fullPath, cwd, isDirectory: node.isDir \}\)/,
-    /onContextMenu=\{editor.onContextMenu\}/, /tabIndex=\{0\}/,
-    /event.target !== event.currentTarget/, /event.key === "Enter" \|\| event.key === " "/,
+    /return editor.onContextMenu\(event\)/, /tabIndex=\{0\}/,
+    /event.target === event.currentTarget/, /event.key === "Enter" \|\| event.key === " "/,
     /onOpenFile\(node.fullPath, node.name\)/, /onToggleExpanded\(node.fullPath, next\)/,
     /onAtMention\(getRelativeFilePath\(node.fullPath, cwd\), node.isDir\)/,
     /encodeFilePathForApi\(node.fullPath\)\}\?type=download/]) assert.match(tree, pattern);

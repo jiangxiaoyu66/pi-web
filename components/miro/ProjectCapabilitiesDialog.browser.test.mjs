@@ -58,7 +58,7 @@ test('browser: MCP detail keeps a successful record separate from project opt-in
 });
 
 test('browser: five-item group cancellation makes no requests',async()=>{await mount(5,'cancel');await page.locator('.groupHeading .enableSwitch').click();assert.equal((await page.evaluate(()=>calls)).some(([,method])=>method==='PATCH'),false);});
-test('browser: unsupported group displays refusal without PATCH',async()=>{await mount(2,'unsupported');await page.locator('.groupHeading .enableSwitch').click();await page.getByRole('alert').getByText(/不支持此来源/).waitFor();assert.equal((await page.evaluate(()=>calls)).some(([,m])=>m==='PATCH'),false);});
+test('browser: unsupported group displays refusal without PATCH',async()=>{await mount(2,'unsupported');await page.locator('.groupHeading .enableSwitch').click();await page.getByRole('alert').filter({hasText:/skill0：不支持此来源；未修改任何技能/}).waitFor();assert.equal((await page.evaluate(()=>calls)).some(([,m])=>m==='PATCH'),false);});
 test('browser: failed PATCH displays error, no success, and reread works',async()=>{await mount(2,'failure');await page.locator('.groupHeading .enableSwitch').click();await page.getByRole('alert').getByText(/conflict/).waitFor();assert.equal(await page.getByText(/项目技能加载配置已保存/).count(),0);await page.getByRole('button',{name:'重新读取'}).click();await page.getByRole('alert').filter({hasText:'conflict'}).waitFor({state:'detached'});assert.equal((await page.evaluate(()=>calls)).filter(([,m])=>m==='PATCH').length,1);});
 
 test('browser: skill switches retain disabled rows and refresh selected detail', async()=>{

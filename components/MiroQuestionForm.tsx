@@ -13,8 +13,11 @@ type Draft = {
   none?: boolean;
 };
 
-export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel }: {
+export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inline = false, showTitle = true, fill = false }: {
   form: QuestionForm;
+  inline?: boolean;
+  showTitle?: boolean;
+  fill?: boolean;
   waitingCount: number;
   onSubmit: (result: QuestionResult) => void;
   onCancel: () => void;
@@ -89,7 +92,7 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel }: {
   }
 
   return (
-    <div className="question-overlay" onKeyDown={(event) => {
+    <div className={`question-overlay${inline ? " inline" : ""}${fill ? " fill" : ""}`} onKeyDown={(event) => {
       if (composingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -103,10 +106,10 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel }: {
         <span className="collapsed-progress">已答 {answered}/{form.questions.length}</span>
         {waitingCount > 0 && <span className="collapsed-progress">另有 {waitingCount} 项等待</span>}
         <span className="collapsed-expand">展开</span>
-      </button> : <div className={`question-panel${expanded ? " expanded" : ""}`} role="dialog" aria-labelledby={`${id}-title`} ref={panelRef} tabIndex={-1}>
-        <header>
+      </button> : <div className={`question-panel${expanded ? " expanded" : ""}`} role={inline ? "region" : "dialog"} aria-labelledby={showTitle ? `${id}-title` : undefined} aria-label={showTitle ? undefined : form.title || "回答问题"} ref={panelRef} tabIndex={-1}>
+        {showTitle && <header>
           <div id={`${id}-title`} className="question-markdown title"><MarkdownBody>{form.title || "回答问题"}</MarkdownBody></div>
-          <div className="header-actions">
+          {!inline && <div className="header-actions">
             <button className="icon-button" type="button" title={expanded ? "还原" : "放大"} aria-label={expanded ? "还原" : "放大"} onClick={() => setExpanded(!expanded)}>
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d={expanded ? "M3.5 1v2.5H1M6.5 1v2.5H9M6.5 9v-2.5H9M3.5 9v-2.5H1" : "M1 3.5V1h2.5M6.5 1H9v2.5M9 6.5V9H6.5M3.5 9H1V6.5"} />
@@ -115,8 +118,8 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel }: {
             <button className="icon-button" type="button" title="收起" aria-label="收起" aria-expanded={true} onClick={() => setCollapsed(true)}>
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="2 3.5 5 6.5 8 3.5" /></svg>
             </button>
-          </div>
-        </header>
+          </div>}
+        </header>}
         <div className="toolbar">
           <span aria-live="polite">共 {form.questions.length} 题 · 已答 {answered} 题</span>
           {waitingCount > 0 && <span>另有 {waitingCount} 项等待</span>}
@@ -174,6 +177,15 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel }: {
       </div>}
       <style jsx>{`
         .question-overlay { position: absolute; inset: 0; z-index: 95; padding: 16px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+        .question-overlay.inline { position: static; padding: 0; }
+        .inline .question-panel { width: 100%; max-height: none; height: auto; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+        .inline .question-panel:focus { outline: none; }
+        .inline .body { overflow: visible; }
+        .inline nav { max-height: none; overflow: visible; }
+        .question-overlay.inline.fill { height: 100%; min-height: 0; }
+        .inline.fill .question-panel { height: 100%; min-height: 0; overflow: hidden; }
+        .inline.fill .body { flex: 1; min-height: 0; overflow: auto; }
+        .inline.fill nav { flex-wrap: nowrap; overflow-x: auto; }
         .question-panel, .collapsed { pointer-events: auto; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
         .question-panel { box-shadow: 0 20px 60px rgba(0,0,0,.28); }
         .question-panel { width: min(820px, 100%); max-height: 100%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }

@@ -45,17 +45,17 @@ import {
   ConfigSwitch,
   ConfigTrustNotice,
 } from "./SettingsUi";
-import { projectTrustReloadKey } from "./settings-ui-helpers";
+import { itemsToSwitch, projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { PluginBulkActions } from './PluginBulkActions';
 import { PluginCategoryViews, type PluginListView } from "./PluginCategoryViews";
 import { pluginGroupKey } from "@/lib/plugin-group-model";
 import { refreshPluginCategories } from "@/hooks/usePluginCategories";
+import type { Translate } from "@/lib/i18n/types";
+import { errorMessage } from "@/lib/errors";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
-type Translate = ReturnType<typeof useI18n>["t"];
-
 const PLUGIN_SOURCE_EXAMPLES = ["npm:@scope/pi-plugin", "git:https://github.com/user/repo", "/absolute/path/to/plugin"];
 
 function normalizePluginSourceInput(value: string): string {
@@ -69,10 +69,6 @@ function packageKey(pkg: Pick<PluginPackageInfo, "source" | "scope">): string {
 
 function extensionKey(extension: PluginStandaloneExtensionInfo): string {
   return `extension\0${extension.scope}\0${extension.path}`;
-}
-
-function scopeLabel(scope: PluginScope, t: Translate): string {
-  return scope === "project" ? t("skills.scope.project") : t("skills.scope.global");
 }
 
 /** SDK resolution facts, not evidence of execution in a running session. */
@@ -134,7 +130,7 @@ function statusColor(status: PluginPackageInfo["status"]): string {
   if (status === "loaded") return "var(--accent)";
   if (status === "installed") return "var(--text-muted)";
   if (status === "disabled") return "var(--text-dim)";
-  return "#ef4444";
+  return "var(--danger)";
 }
 
 function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
@@ -347,7 +343,7 @@ function PackageDetail({
                   padding: "1px 5px",
                   borderRadius: 3,
                   background: "rgba(245,158,11,0.12)",
-                  color: "#d97706",
+                  color: "var(--warning)",
                 }}
               >
                 {t("i18n.filtered")}
@@ -467,7 +463,7 @@ function PackageDetail({
             )}
           </div>
           {updateError && (
-            <span style={{ fontSize: 12, color: "#ef4444" }}>{updateError}</span>
+            <span style={{ fontSize: 12, color: "var(--danger)" }}>{updateError}</span>
           )}
         </ConfigDetailGridRow>
         {/* The title is the source; npm:<name> already names the package. */}
@@ -498,12 +494,12 @@ function PackageDetail({
       )}
 
       {actionMessage && (
-        <div style={{ fontSize: 12, color: "#16a34a" }}>
+        <div style={{ fontSize: 12, color: "var(--success)" }}>
           {actionMessage}
         </div>
       )}
       {actionError && (
-        <div style={{ fontSize: 12, color: "#ef4444", whiteSpace: "pre-wrap" }}>
+        <div style={{ fontSize: 12, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
           {actionError}
         </div>
       )}
@@ -605,7 +601,7 @@ export function PluginsConfig({
             : null;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -661,7 +657,7 @@ export function PluginsConfig({
         return next;
       });
     } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateError(errorMessage(err));
     } finally {
       setCheckingUpdates((current) => {
         const next = new Set(current);
@@ -691,7 +687,7 @@ export function PluginsConfig({
         setActionMessage(`${t("i18n.packagesUpdated")} ${t("agents.reloadRequired")}`);
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setUpdatingAll(false);
     }
@@ -741,7 +737,7 @@ export function PluginsConfig({
         }
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -769,7 +765,7 @@ export function PluginsConfig({
       setInstallSource("");
       setActionMessage(t("i18n.packageInstalled"));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusyKey(null);
     }
@@ -786,7 +782,7 @@ export function PluginsConfig({
       await loadPlugins();
       setActionMessage(t("i18n.sessionReloaded"));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(errorMessage(err));
     } finally {
       setBusyKey(null);
     }

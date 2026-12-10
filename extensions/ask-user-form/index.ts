@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-  MAX_QUESTIONS, MAX_TEXT_LENGTH, encodeQuestionFrame, parseQuestionResponse,
+  MAX_QUESTIONS, MAX_TEXT_LENGTH, validateQuestionResult,
   validateQuestionForm, type QuestionForm, type QuestionResult,
 } from "./protocol";
 
@@ -70,11 +70,11 @@ export async function askLegacyQuestions(form: QuestionForm, ctx: ExtensionConte
   return { answers, notes: {}, skipped };
 }
 
-export async function askNativeQuestions(form: QuestionForm, ctx: ExtensionContext): Promise<QuestionResult | undefined | typeof COMPATIBILITY> {
+export async function askNativeQuestions(form: QuestionForm, ctx: ExtensionContext, claim?: () => void): Promise<QuestionResult | undefined | typeof COMPATIBILITY> {
   let opened = false;
-  const result = await ctx.ui.custom<QuestionResult | undefined | typeof COMPATIBILITY>((tui, _theme, _keys, done) => {
+  const result = await ctx.ui.custom<QuestionResult | undefined | typeof COMPATIBILITY>((_tui, _theme, _keys, done) => {
     opened = true;
-    let error = "";
+    claim?.();
     let settled = false;
     const finish = (value: QuestionResult | undefined | typeof COMPATIBILITY) => {
       if (settled) return;
@@ -83,33 +83,25 @@ export async function askNativeQuestions(form: QuestionForm, ctx: ExtensionConte
     };
     return {
       render: () => [
-        encodeQuestionFrame(form),
         form.title ?? "回答问题",
         `共 ${form.questions.length} 题。支持整组表单与逐题向导。`,
         "若当前客户端未显示表单，按 C 切换兼容模式；Esc 取消。",
-        ...(error ? [error] : []),
       ],
       handleInput(data: string) {
         if (data === "\x03" || data === "\x1b") return finish(undefined);
         if (data.toLowerCase() === "c") return finish(COMPATIBILITY);
-        try {
-          const answer = parseQuestionResponse(form, data);
-          if (answer) finish(answer);
-        } catch (cause) {
-          error = cause instanceof Error ? cause.message : "答案格式错误";
-          ctx.ui.notify(error, "error");
-          tui.requestRender();
-        }
       },
       invalidate() {},
     };
   });
-  // Ordinary RPC clients ignore custom factories. Do not mistake user cancellation
-  // or a Stop exception for lack of support and open another wizard.
-  return !opened ? COMPATIBILITY : result;
+  // Only an ignored factory or explicit C requests standard compatibility.
+  // Cancellation and Stop must never open another questionnaire.
+  if (!opened) return COMPATIBILITY;
+  return result === undefined || result === COMPATIBILITY ? result : validateQuestionResult(form, result);
 }
 
 export default function askUserForm(pi: ExtensionAPI) {
+  pi.events.emit("pi-web/v1/tool-card", { tool: "ask_user_form", entry: "./web/card.mjs" });
   pi.registerCommand("ask-user-form-demo", {
     description: "演示新版问题表单：/ask-user-form-demo [form|wizard]（不代表任何操作授权）",
     async handler(args, ctx) {
@@ -124,7 +116,9 @@ export default function askUserForm(pi: ExtensionAPI) {
           { id: "seen", title: "你是否看到了上述效果？", type: "confirm", description: "选择是或否只记录演示反馈，不授权修改、提交或发布。" },
         ],
       };
-      let result = ctx.mode === "rpc" ? await askNativeQuestions(form, ctx) : COMPATIBILITY;
+      let result = ctx.mode === "tui" ? await askNativeQuestions(form, ctx, () => {
+        pi.events.emit("pi-web/v1/claim-ui", { entry: "./web/card.mjs", props: () => form });
+      }) : COMPATIBILITY;
       if (result === COMPATIBILITY) result = await askLegacyQuestions(form, ctx);
       const message = result ? "演示结果：" + JSON.stringify(result) : "已取消演示，未提交任何答案";
       pi.sendMessage({ customType: "ask-user-form-demo", content: message, display: true }, { triggerTurn: false });
@@ -149,7 +143,7 @@ export default function askUserForm(pi: ExtensionAPI) {
         allowOther: Type.Optional(Type.Boolean()),
       }), { minItems: 1, maxItems: MAX_QUESTIONS }),
     }),
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(toolCallId, params, signal, _onUpdate, ctx) {
       const form = validateQuestionForm({ version: 1, mode: params.mode ?? "form", title: params.title, questions: params.questions });
       if (!ctx.hasUI) {
         const details = { answers: {}, notes: {}, skipped: form.questions.map(q => q.id), headless: true };
@@ -157,12 +151,14 @@ export default function askUserForm(pi: ExtensionAPI) {
       }
       signal?.throwIfAborted();
       let result: QuestionResult | undefined | typeof COMPATIBILITY = COMPATIBILITY;
-      if (ctx.mode === "rpc") result = await askNativeQuestions(form, ctx);
+      if (ctx.mode === "tui") result = await askNativeQuestions(form, ctx, () => {
+        pi.events.emit("pi-web/v1/claim-ui", { toolCallId });
+      });
       signal?.throwIfAborted();
       if (result === COMPATIBILITY) result = await askLegacyQuestions(form, ctx);
       signal?.throwIfAborted();
       const details = result ?? { answers: {}, notes: {}, skipped: form.questions.map(q => q.id) };
-      return { content: [{ type: "text", text: "用户回答完成。\nanswers: " + JSON.stringify(details.answers) + (details.skipped.length ? "\nskipped: " + JSON.stringify(details.skipped) : "") }], details };
+      return { content: [{ type: "text", text: (result === undefined ? "用户已取消整组问卷，未提交任何答案，也未授权任何操作。" : "用户回答完成。") + "\nanswers: " + JSON.stringify(details.answers) + (details.skipped.length ? "\nskipped: " + JSON.stringify(details.skipped) : "") }], details };
     },
   });
 }

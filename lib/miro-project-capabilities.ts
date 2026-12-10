@@ -35,8 +35,8 @@ export interface McpDetail {
   variables: string[];
   commandFields: number;
   fileEnabled: boolean;
-  blockKey?: string;
-  history?: { labelKey: string; toolCount?: number };
+  blockKey?: import("./i18n/types").MessageKey;
+  history?: { labelKey: import("./i18n/types").MessageKey; toolCount?: number };
   oauth: boolean;
   signedIn?: boolean;
   masked: boolean;

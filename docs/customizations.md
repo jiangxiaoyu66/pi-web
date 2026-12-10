@@ -5,11 +5,13 @@
 ## 独立问题表单（测试版）
 
 - **用途**：新增 `ask_user_form`，与原 `ask_user_web` 并存；不替换旧工具、不修改原工具规则。AI 可用 `mode: "form" | "wizard"` 选择整组表单或逐题向导，用户可切换模式、前后跳题且保留答案。支持单选、多选、单行、多行、是/否、内联其他、题数及已答计数、必答校验；标题、说明、选项复用 Markdown 渲染，普通段落换行保留。
-- **接入**：`extensions/ask-user-form/index.ts` 与 `protocol.ts` 是独立扩展源码；`components/ChatWindow.tsx` 只在标准 custom 面板入口识别其私有版本化 frame，交给 `MiroQuestionForm.tsx`。未知或损坏 frame 保留原 ANSI 面板。通过既有 custom `lines` / input 字符串传输，不增加 `ctx.ui.*` 选项或 `extension_ui_request` 字段，不改 RPC 生命周期、队列或重连机制。解析必须发生在 ANSI 归一化之前。
-- **结果与回退**：仍返回 `{ answers, notes: {}, skipped }`；多选返回 `string[]`，内联其他作为字符串/数组项，明确“均不选择”返回 `[]`，未答则 skipped；confirm 不预选，明确否为 `false`。`required` 默认为 false。取消整组不提交部分答案；无 UI 不虚构默认值。终端/不支持 custom 的 RPC 使用标准逐题交互；旧网页按 C 切回兼容模式、Esc 取消。Stop 异常继续抛出，不因取消或 Stop 再弹向导。未提交草稿仅在当前组件内保留，刷新会丢失；多行 placeholder 是提示，不是默认答案。
-- **体验**：将整个 `extensions/ask-user-form/` 目录放入 agent 的 `extensions/`，在新会话或空闲会话 `/reload` 后使用。开发网页为 `http://127.0.0.1:30142/`，输入 `/ask-user-form-demo` 或 `/ask-user-form-demo wizard`。演示不调用模型、不执行提交/发布等操作；为便于查看，将演示结果写成当前会话的 custom 消息。旧稳定网页尚无原生渲染器，只能兼容交互；本次未更新或重启 30141 稳定版。
+- **接入（v0.21.0）**：扩展通过官方 ADR 0008 的 `pi-web/v1/tool-card` 注册 `web/card.mjs`，在 `ctx.ui.custom()` 工厂内同步 `claim-ui`，答案由官方 `done(value)` 返回并重新校验。`ChatWindow` 已移除本工具专属解析，通用 ANSI/custom 生命周期保留。私有 frame 是临时 UI 输出，不是持久化会话格式，因此不保留旧 frame 回退。
+- **浏览器模块**：`node extensions/ask-user-form/build-card.mjs` 只重打扩展单文件，不构建 Next。复用原 React 表单与共享校验，Markdown 使用无宿主依赖的安全渲染；React、Markdown 和样式全部打入扩展目录内的模块，沙箱内无外部导入或网络请求。复用仓库的 GFM 邮箱正则兼容修复以支持 Safari 16.2。
+- **结果与回退**：仍返回 `{ answers, notes: {}, skipped }`；多选返回 `string[]`，内联其他作为字符串/数组项，明确“均不选择”返回 `[]`，未答则 skipped；confirm 不预选，明确否为 `false`。`required` 默认为 false。取消整组不提交部分答案；无 UI 不虚构默认值。普通 RPC 使用标准逐题交互；`tui` 模式先打开可被 Web 卡片接管的 custom，CLI/卡片加载失败时可按 C 明确切回标准逐题交互、Esc 取消。Stop 异常继续抛出，不因取消或 Stop 再弹向导。未提交草稿仅在当前组件内保留，刷新会丢失；多行 placeholder 是提示，不是默认答案。
+- **体验**：将整个 `extensions/ask-user-form/` 目录放入 agent 的 `extensions/`，在新会话或空闲会话 `/reload` 后使用。开发网页为 `http://127.0.0.1:30142/`，输入 `/ask-user-form-demo` 或 `/ask-user-form-demo wizard`。演示不调用模型、不执行提交/发布等操作；为便于查看，将演示结果写成当前会话的 custom 消息。本次未更新或重启 30141 稳定版。用户已确认最新布局：五题型、官方 iframe、外层唯一标题、固定取消/提交与进度模式栏、中间题目独立滚动；此确认不代表全部上游功能或其他端到端项目已验收。
+- **通用卡片唯一的 Fork 协议差异**：沿用官方 v1 消息和生命周期，将答案、命令卡片消息及 props 的通用容量从 64 Ki 提升到 128 Ki UTF-16 码元，按 `JSON.stringify(payload).length` 计量（含 JSON 转义，不含消息外壳）。表单服务端仍独立执行原 128 Ki 总量和每字段校验；超限保留草稿、不发送、不生成授权。
 - **依据与移除条件**：2026-12-09 检索未确认可复用的完整整组表单实现；[Issue #2010](https://github.com/agegr/pi-web/issues/2010) 与已合并 [PR #2021](https://github.com/agegr/pi-web/pull/2021) 涉及 TUI/custom 兼容，不等同于原生多题表单。官方标准对话框无法同时呈现整组问题和多选，故仅新增专用客户端渲染；上游提供等价模式、题型和兼容生命周期后可移除。
-- **验证**：`lib/miro-question-form.test.mjs` 覆盖协议、参数/答案校验、独立工具名、AI 模式选择、无 UI、明确否、重复提交、取消/不支持的区别与 Stop 异常；相邻 custom/队列/尺寸回归沿用原测试。真实开发版经安装的独立扩展打开演示，验证五题同窗、两模式保留草稿、前后跳题、必答及空自填校验、Markdown/普通换行、多选自填和 `false`、多行结果提交。390px 模拟确认表单本体不横向溢出并完成提交，但截图被已展开侧栏遮挡，不算手机视觉验收通过。后续浏览器刷新、取消、Stop 与向导初始模式验收遇通知权限提示而暂停，未宣称通过；协议及生命周期自动测试不替代这些浏览器项。未构建或调用付费模型。
+- **验证**：`lib/miro-question-form.test.mjs` 覆盖协议、参数/答案校验、独立工具名、AI 模式选择、无 UI、明确否、重复提交、取消/不支持的区别与 Stop 异常；相邻 custom/队列/尺寸回归沿用原测试。真实开发版经安装的独立扩展打开演示，验证五题同窗、两模式保留草稿、前后跳题、必答及空自填校验、Markdown/普通换行、多选自填和 `false`、多行结果提交。390px 模拟确认表单本体不横向溢出并完成提交，但截图被已展开侧栏遮挡，不算手机视觉验收通过。后续浏览器刷新、取消、Stop 与向导初始模式验收遇通知权限提示而暂停，未宣称通过；协议及生命周期自动测试不替代这些浏览器项。未构建 Next 或调用付费模型。最新 fill 布局通过 `MiroQuestionForm` 与 iframe 入口传递高度，入口测试同时检查唯一标题与样式清理；扩展单文件已重打包。
 
 ## 输入框提示词优化
 
