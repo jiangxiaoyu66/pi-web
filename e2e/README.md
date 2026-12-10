@@ -77,6 +77,37 @@ Coverage:
   composer, and the source stays (`missing-cwd-fork.mjs`, 1280 and 390px).
 - The production assistant header keeps its height and numeric columns when streaming metrics appear, update and disappear. Static component renders cover digit boundaries with proportional and monospace fonts, without a live model. Run this check alone with `node e2e/streaming-metrics.mjs` (1280, 390 and 320px).
 
+## Sidebar memory regression
+
+`sidebar-memory.mjs` uses an existing app server, a separate headless browser,
+and mocked APIs; it never starts a server or modifies real sessions. Use a
+production build for memory assertions: React development update queues can
+retain old data and obscure the result. Build only in an isolated test checkout,
+not a directory with an active dev server.
+
+```sh
+SIDEBAR_MEMORY_ROUNDS=800 SIDEBAR_MEMORY_CHECKPOINTS=20,200,400,800 \
+  node e2e/sidebar-memory.mjs http://127.0.0.1:30143
+
+SIDEBAR_MEMORY_ROUNDS=100 SIDEBAR_MEMORY_CHECKPOINTS=20,40,70,100 \
+  node e2e/sidebar-memory.mjs http://127.0.0.1:30143 --with-ui
+```
+
+The first run repeats fresh session catalogs and running-state changes. The
+second selects a session, starts a blank composer, opens the context menu,
+archives and undoes before repeating updates in the same page. Each checkpoint
+waits for the target catalog to render and settle, then collects garbage twice.
+Assertions check that old response arrays tracked by WeakRefs remain bounded
+and that heap growth is not proportional to the number of refreshed catalogs.
+The interaction run is necessary: a callback chain may appear only after a
+selection or menu action.
+
+Set `CHROMIUM_EXECUTABLE_PATH` when using an already installed Chromium instead
+of Playwright's default browser. `SIDEBAR_MEMORY_REPORT` writes the JSON report;
+`--report-only` records memory failures without failing the process, for baseline
+capture only. `SIDEBAR_MEMORY_HEAP` optionally saves a synthetic heap snapshot
+for debugging; it is not needed for routine regression runs.
+
 Model prompts, live model streaming, and agent execution are outside this suite.
 Failures save a screenshot, Playwright trace, and server log under
 `test-results/e2e/`; CI uploads that directory. Open a trace with

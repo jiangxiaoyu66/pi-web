@@ -453,6 +453,292 @@ function createTempSessionId(): string {
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+// Bind these module-level functions rather than returning render closures:
+// production inlining can put a small hook's closure back in the sidebar scope.
+function startNewSessionAtTarget(
+  onNewSession: Props["onNewSession"],
+  setValidatedProject: (project: ValidatedProject) => void,
+  setSelectedCwd: (cwd: string) => void,
+  { cwd, projectKey, projectRoot, carryComposer }: NewSessionTarget,
+): void {
+  // A worktree without sessions has no other source of identity yet.
+  if (projectKey && projectRoot) setValidatedProject({ cwd, root: projectRoot, key: projectKey });
+  setSelectedCwd(cwd);
+  onNewSession?.(createTempSessionId(), cwd, projectKey, carryComposer ? { carryComposer: true } : undefined);
+}
+
+function resolveProject(
+  validatedProject: ValidatedProject | null,
+  worktreeState: WorktreeState | null,
+  allSessions: readonly SessionInfo[],
+  cwd: string | null,
+): ProjectSelection | null {
+  return cwd ? projectForCwd(cwd, { validated: validatedProject, listing: worktreeState, sessions: allSessions }) : null;
+}
+
+interface ArchiveOperations {
+  applyUiState: ReturnType<typeof useSessionUiState>["apply"];
+  snapshotUiState: ReturnType<typeof useSessionUiState>["snapshot"];
+  showToast: (message: string, actions: SidebarToastAction[]) => void;
+  focusAfterCommit: (target: () => HTMLElement | null) => void;
+  familyRowButton: (rootId: string) => HTMLElement | null;
+  openArchiveView: () => void;
+  restoreUnread: (entries: ReadonlyArray<readonly [string, number]>) => void;
+  setUnreadMarks: (update: (previous: Map<string, number>) => Map<string, number>) => void;
+  t: ReturnType<typeof useI18n>["t"];
+  unreadMarks: ReadonlyMap<string, number>;
+  unreadSessionIds: ReadonlySet<string>;
+}
+
+function archiveSessionFamilies({
+  applyUiState, snapshotUiState, showToast, focusAfterCommit, familyRowButton,
+  openArchiveView, restoreUnread, setUnreadMarks, t, unreadMarks, unreadSessionIds,
+}: ArchiveOperations, families: readonly SessionFamily[]): void {
+  const archivable = families.filter((family) => !family.root.transient);
+  if (archivable.length === 0) return;
+  const snapshot = snapshotUiState(archivable.map((family) => family.root.id));
+  // Archived means dealt with: its unread markers go, and Undo brings them back.
+  const memberIds = archivable.flatMap((family) => familyIds(family));
+  const unreadBefore = memberIds.flatMap((id): Array<[string, number]> => {
+    const at = unreadMarks.get(id);
+    return at !== undefined && unreadSessionIds.has(id) ? [[id, at]] : [];
+  });
+  // A request carries at most MAX_SESSION_UI_IDS_PER_REQUEST families, so a
+  // big "Archive sessions older than 7 days" goes in parts; the write queue
+  // of useSessionUiState keeps them, and an Undo after them, in order.
+  for (const part of chunkForSessionUiRequests(archivable)) {
+    const ids = part.map((family) => family.root.id);
+    void applyUiState({ action: "set", ids, archived: true }).then((ok) => {
+      // A refused part is back in the tree (rolled back): so are its markers.
+      if (ok || unreadBefore.length === 0) return;
+      const partIds = new Set(part.flatMap((family) => familyIds(family)));
+      restoreUnread(unreadBefore.filter(([id]) => partIds.has(id)));
+    });
+  }
+  if (unreadBefore.length > 0) {
+    setUnreadMarks((prev) => {
+      const next = new Map(prev);
+      for (const id of memberIds) next.delete(id);
+      return next;
+    });
+  }
+  const message = archivable.length === 1
+    ? t("sidebar.archivedToast", { title: shortTitle(sessionRowTitle(archivable[0].root), TOAST_TITLE_MAX) })
+    : t("sidebar.archivedManyToast", { count: archivable.length });
+  showToast(message, [
+    {
+      id: "undo",
+      label: t("sidebar.undo"),
+      onClick: () => {
+        for (const entries of chunkForSessionUiRequests(snapshot)) {
+          void applyUiState({ action: "restore", entries });
+        }
+        restoreUnread(unreadBefore);
+        // The toast held focus; the first family back in the tree takes it.
+        focusAfterCommit(() => familyRowButton(archivable[0].root.id));
+      },
+    },
+    { id: "view", label: t("sidebar.viewArchive"), onClick: () => openArchiveView() },
+  ]);
+}
+
+function archiveIdleFamily(
+  archiveFamilies: (families: readonly SessionFamily[]) => void,
+  runningSessionIds: ReadonlySet<string>,
+  family: SessionFamily,
+): void {
+  if (familyIds(family).some((id) => runningSessionIds.has(id))) return;
+  archiveFamilies([family]);
+}
+
+function lookupFamilies(familyByRootId: ReadonlyMap<string, SessionFamily>, ids: readonly string[]): SessionFamily[] {
+  return ids.flatMap((id) => {
+    const family = familyByRootId.get(id);
+    return family ? [family] : [];
+  });
+}
+
+function archiveIdsForScope(
+  input: Parameters<typeof archivedFamilyIds>[0],
+  scope: ArchiveDeleteScope | { projectKey: string },
+): string[] {
+  return archivedFamilyIds(
+    input,
+    scope === "all" ? {} : scope === "old" ? { archivedBefore: Date.now() - ARCHIVED_DELETE_AFTER_MS } : scope,
+  );
+}
+
+function selectSessionFromList(
+  onSelectSession: Props["onSelectSession"],
+  setAllSessions: (update: (previous: SessionInfo[]) => SessionInfo[]) => void,
+  setSelectedCwd: (cwd: string) => void,
+  session: SessionInfo,
+  entryId?: string,
+  blockIndex?: number,
+  options?: SelectSessionOptions,
+): void {
+  setAllSessions((current) => current.some((item) => item.id === session.id) ? current : [session, ...current]);
+  if (session.cwd) setSelectedCwd(session.cwd);
+  onSelectSession(session, false, entryId, blockIndex, options);
+}
+
+function selectFamilyRoot(select: (session: SessionInfo) => void, family: SessionFamily): void {
+  select(family.root);
+}
+
+function openGroupNewSession(
+  setMenu: (menu: null) => void,
+  startNewSessionIn: (target: NewSessionTarget) => void,
+  selectedCwd: string | null,
+  project: SidebarProject,
+): void {
+  setMenu(null);
+  startNewSessionIn(newSessionTargetForProject(project, selectedCwd));
+}
+
+type TreeSelectionInput = Parameters<typeof familiesToDelete>[0];
+type DeleteFamilies = (runKey: string, ids: readonly string[], focusTarget: () => HTMLElement | null) => Promise<void>;
+type GroupExpansion = Readonly<Record<string, boolean>>;
+type SaveGroupChoices = (next: GroupExpansion, keys: readonly string[] | null) => void;
+
+function openProjectGroupMenu(
+  input: Parameters<typeof familiesToArchive>[0],
+  setMenu: (menu: SidebarMenuState) => void,
+  project: SidebarProject,
+  opener: HTMLElement,
+): void {
+  const olderCount = familiesToArchive(input, project.key, ARCHIVE_OLDER_THAN_MS, Date.now()).length;
+  setMenu({ kind: "group", project, olderCount, anchor: buttonAnchor(opener, "end"), opener });
+}
+
+function archiveOlderProjectSessions(
+  input: Parameters<typeof familiesToArchive>[0],
+  familyByRootId: ReadonlyMap<string, SessionFamily>,
+  archiveFamilies: (families: readonly SessionFamily[]) => void,
+  project: SidebarProject,
+): void {
+  const ids = familiesToArchive(input, project.key, ARCHIVE_OLDER_THAN_MS, Date.now());
+  archiveFamilies(lookupFamilies(familyByRootId, ids));
+}
+
+function deleteProjectGroupSessions(
+  input: TreeSelectionInput,
+  deleteFamilyIds: DeleteFamilies,
+  groupHeaderButton: (key: string) => HTMLElement | null,
+  project: SidebarProject,
+): void {
+  const { ids } = familiesToDelete(input, project.key);
+  void deleteFamilyIds(`project:${project.key}`, ids, () => groupHeaderButton(project.key));
+}
+
+function deleteArchivedSessions(
+  archiveDeleteIds: (scope: ArchiveDeleteScope | { projectKey: string }) => readonly string[],
+  archiveHeaderButton: (key: string | null) => HTMLElement | null,
+  deleteFamilyIds: DeleteFamilies,
+  scope: ArchiveDeleteScope | { projectKey: string },
+): void {
+  const ids = archiveDeleteIds(scope);
+  const runKey = typeof scope === "string" ? `archive:${scope}` : `archive-project:${scope.projectKey}`;
+  void deleteFamilyIds(runKey, ids, () => (typeof scope === "string" ? archiveHeaderButton(null) : archiveHeaderButton(scope.projectKey)));
+}
+
+function moveProjectInBand(
+  applyUiState: ReturnType<typeof useSessionUiState>["apply"],
+  unorderedKeysByBand: ReturnType<typeof buildSessionTree>["unorderedKeysByBand"],
+  projectByKey: ReadonlyMap<string, SidebarProject>,
+  treeRevealIdRef: RefObject<number>,
+  setTreeReveal: (reveal: SessionTreeReveal) => void,
+  projectKey: string,
+  anchorKey: string,
+  position: ProjectMovePosition,
+): void {
+  const project = projectByKey.get(projectKey);
+  const anchor = projectByKey.get(anchorKey);
+  // Pinned or unpinned in another window meanwhile: a move never crosses bands.
+  if (!project || !anchor || project === anchor || project.pinned !== anchor.pinned) return;
+  const add = unorderedKeysByBand[project.pinned ? "pinned" : "other"].slice(-MAX_SESSION_UI_IDS_PER_REQUEST);
+  void applyUiState({ action: "move-project", projectKey, anchorKey, position, add });
+  treeRevealIdRef.current += 1;
+  setTreeReveal({ id: treeRevealIdRef.current, at: Date.now(), rowKey: `group:${projectKey}` });
+}
+
+function expandAllProjectGroups(
+  groupExpansion: GroupExpansion,
+  projects: readonly SidebarProject[],
+  saveGroupChoices: SaveGroupChoices,
+  expanded: (project: SidebarProject) => boolean,
+): void {
+  const next = { ...groupExpansion };
+  for (const project of projects) {
+    delete next[project.key];
+    next[project.key] = expanded(project);
+  }
+  saveGroupChoices(next, null);
+}
+
+function toggleProjectGroup(
+  groupExpansion: GroupExpansion,
+  projectByKey: ReadonlyMap<string, SidebarProject>,
+  saveGroupChoices: SaveGroupChoices,
+  setAllGroupsExpanded: (expanded: (project: SidebarProject) => boolean) => void,
+  shownGroupExpansion: GroupExpansion,
+  projectKey: string,
+  all: boolean,
+): void {
+  const project = projectByKey.get(projectKey);
+  if (!project) return;
+  const expanded = !isGroupExpanded(project, shownGroupExpansion);
+  if (all) {
+    setAllGroupsExpanded(() => expanded);
+    return;
+  }
+  const next = { ...groupExpansion };
+  // Re-inserted, so the choice counts as the newest one kept.
+  delete next[projectKey];
+  next[projectKey] = expanded;
+  saveGroupChoices(next, [projectKey]);
+}
+
+type MoreShown = Readonly<Record<string, number>>;
+
+function showMoreProjectFamilies(
+  rows: readonly SidebarRow[],
+  setMoreShown: (update: (previous: MoreShown) => MoreShown) => void,
+  key: string,
+): void {
+  const row = rows.find((item) => (item.kind === "group-more" && item.projectKey === key)
+    || (item.kind === "pinned-more" && key === PINNED_MORE_KEY));
+  if (row?.kind !== "group-more" && row?.kind !== "pinned-more") return;
+  setMoreShown((prev) => showMoreFamilies(prev, key, row.nextShown));
+}
+
+function setArchiveGroupsExpanded(
+  archiveCollapsed: readonly string[],
+  archiveGroups: readonly Extract<SidebarRow, { kind: "archive-group" }>[],
+  saveArchiveFolds: (keys: readonly string[]) => void,
+  expanded: boolean,
+): void {
+  const keys = archiveGroups.map((row) => row.project.key);
+  const others = archiveCollapsed.filter((key) => !keys.includes(key));
+  saveArchiveFolds(expanded ? others : [...others, ...keys]);
+}
+
+function toggleArchiveProjectGroup(
+  archiveCollapsed: readonly string[],
+  saveArchiveFolds: (keys: readonly string[]) => void,
+  setAllArchiveGroupsExpanded: (expanded: boolean) => void,
+  projectKey: string,
+  all: boolean,
+): void {
+  const expanded = archiveCollapsed.includes(projectKey);
+  if (all) {
+    setAllArchiveGroupsExpanded(expanded);
+    return;
+  }
+  const others = archiveCollapsed.filter((key) => key !== projectKey);
+  saveArchiveFolds(expanded ? others : [...others, projectKey]);
+}
+
 function shortTitle(title: string, max: number): string {
   return title.length > max ? `${title.slice(0, max)}…` : title;
 }
@@ -1233,10 +1519,10 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
 
   const restoredRef = useRef(false);
 
-  /** Resolve both display root and stable identity from server-provided data. */
-  const projectFor = useCallback((cwd: string | null): ProjectSelection | null => (
-    cwd ? projectForCwd(cwd, { validated: validatedProject, listing: worktreeState, sessions: allSessions }) : null
-  ), [validatedProject, worktreeState, allSessions]);
+  const projectFor = useMemo(
+    () => resolveProject.bind(null, validatedProject, worktreeState, allSessions),
+    [validatedProject, worktreeState, allSessions],
+  );
 
   // The project of the sidebar's cwd: the files tab shows it, and its group in
   // the sessions tab exists even before it has a session.
@@ -1490,22 +1776,19 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   // Done on the click path (not via the selectedCwd prop sync) so it also
   // works when the prop value won't change — e.g. re-clicking the already
   // open session after manually switching worktrees.
-  const handleSelectSessionFromList = useCallback((s: SessionInfo, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
-    setAllSessions((current) => current.some((session) => session.id === s.id) ? current : [s, ...current]);
-    if (s.cwd) setSelectedCwd(s.cwd);
-    onSelectSession(s, false, entryId, blockIndex, options);
-  }, [onSelectSession]);
+  const handleSelectSessionFromList = useMemo(
+    () => selectSessionFromList.bind(null, onSelectSession, setAllSessions, setSelectedCwd),
+    [onSelectSession, setAllSessions, setSelectedCwd],
+  );
 
   // Every "new session" goes through here. The cwd moves first, on the click
   // path like a session pick, and the shell gets the target's project so it
   // adopts it up front: a session in another project closes the previous
   // project's file tabs instead of being mistaken for identity hydration.
-  const startNewSessionIn = useCallback(({ cwd, projectKey, projectRoot, carryComposer }: NewSessionTarget) => {
-    // A worktree without sessions has no other source of identity yet.
-    if (projectKey && projectRoot) setValidatedProject({ cwd, root: projectRoot, key: projectKey });
-    setSelectedCwd(cwd);
-    onNewSession?.(createTempSessionId(), cwd, projectKey, carryComposer ? { carryComposer: true } : undefined);
-  }, [onNewSession]);
+  const startNewSessionIn = useMemo(
+    () => startNewSessionAtTarget.bind(null, onNewSession, setValidatedProject, setSelectedCwd),
+    [onNewSession, setValidatedProject, setSelectedCwd],
+  );
   // The handle below is made once: it calls the newest closure.
   const startNewSessionInRef = useRef(startNewSessionIn);
   startNewSessionInRef.current = startNewSessionIn;
@@ -1780,16 +2063,11 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   // show. The moved group is then scrolled into view (a drop past a tall
   // group, a keyboard move); kept mounted until then, it is still there for
   // the menu to give focus back to.
-  const moveProject = useCallback((projectKey: string, anchorKey: string, position: ProjectMovePosition) => {
-    const project = projectByKey.get(projectKey);
-    const anchor = projectByKey.get(anchorKey);
-    // Pinned or unpinned in another window meanwhile: a move never crosses bands.
-    if (!project || !anchor || project === anchor || project.pinned !== anchor.pinned) return;
-    const add = model.unorderedKeysByBand[project.pinned ? "pinned" : "other"].slice(-MAX_SESSION_UI_IDS_PER_REQUEST);
-    void applyUiState({ action: "move-project", projectKey, anchorKey, position, add });
-    treeRevealIdRef.current += 1;
-    setTreeReveal({ id: treeRevealIdRef.current, at: Date.now(), rowKey: `group:${projectKey}` });
-  }, [applyUiState, model.unorderedKeysByBand, projectByKey]);
+  const unorderedKeysByBand = model.unorderedKeysByBand;
+  const moveProject = useMemo(
+    () => moveProjectInBand.bind(null, applyUiState, unorderedKeysByBand, projectByKey, treeRevealIdRef, setTreeReveal),
+    [applyUiState, unorderedKeysByBand, projectByKey, treeRevealIdRef, setTreeReveal],
+  );
 
   // With the files below the sessions there are no tabs: whatever would pick
   // one (the archive view, the search's fallback) leaves the saved tab as it
@@ -1938,61 +2216,21 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     });
   }, []);
 
-  const archiveFamilies = useCallback((families: readonly SessionFamily[]) => {
-    const archivable = families.filter((family) => !family.root.transient);
-    if (archivable.length === 0) return;
-    const snapshot = snapshotUiState(archivable.map((family) => family.root.id));
-    // Archived means dealt with: its unread markers go, and Undo brings them back.
-    const memberIds = archivable.flatMap((family) => familyIds(family));
-    const unreadBefore = memberIds.flatMap((id): Array<[string, number]> => {
-      const at = unreadMarks.get(id);
-      return at !== undefined && unreadSessionIds.has(id) ? [[id, at]] : [];
-    });
-    // A request carries at most MAX_SESSION_UI_IDS_PER_REQUEST families, so a
-    // big "Archive sessions older than 7 days" goes in parts; the write queue
-    // of useSessionUiState keeps them, and an Undo after them, in order.
-    for (const part of chunkForSessionUiRequests(archivable)) {
-      const ids = part.map((family) => family.root.id);
-      void applyUiState({ action: "set", ids, archived: true }).then((ok) => {
-        // A refused part is back in the tree (rolled back): so are its markers.
-        if (ok || unreadBefore.length === 0) return;
-        const partIds = new Set(part.flatMap((family) => familyIds(family)));
-        restoreUnread(unreadBefore.filter(([id]) => partIds.has(id)));
-      });
-    }
-    if (unreadBefore.length > 0) {
-      setUnreadMarks((prev) => {
-        const next = new Map(prev);
-        for (const id of memberIds) next.delete(id);
-        return next;
-      });
-    }
-    const message = archivable.length === 1
-      ? t("sidebar.archivedToast", { title: shortTitle(sessionRowTitle(archivable[0].root), TOAST_TITLE_MAX) })
-      : t("sidebar.archivedManyToast", { count: archivable.length });
-    showToast(message, [
-      {
-        id: "undo",
-        label: t("sidebar.undo"),
-        onClick: () => {
-          for (const entries of chunkForSessionUiRequests(snapshot)) {
-            void applyUiState({ action: "restore", entries });
-          }
-          restoreUnread(unreadBefore);
-          // The toast held focus; the first family back in the tree takes it.
-          focusAfterCommit(() => familyRowButton(archivable[0].root.id));
-        },
-      },
-      { id: "view", label: t("sidebar.viewArchive"), onClick: () => openArchiveView() },
-    ]);
-  }, [applyUiState, focusAfterCommit, familyRowButton, openArchiveView, restoreUnread, showToast, snapshotUiState, t, unreadMarks, unreadSessionIds]);
+  const archiveFamilies = useMemo(
+    () => archiveSessionFamilies.bind(null, {
+      applyUiState, snapshotUiState, showToast, focusAfterCommit, familyRowButton,
+      openArchiveView, restoreUnread, setUnreadMarks, t, unreadMarks, unreadSessionIds,
+    }),
+    [applyUiState, snapshotUiState, showToast, focusAfterCommit, familyRowButton,
+      openArchiveView, restoreUnread, setUnreadMarks, t, unreadMarks, unreadSessionIds],
+  );
 
   // The row's archive button. A running family would come straight back, so
   // it is not archived (the row offers no button for it either).
-  const archiveFamily = useCallback((family: SessionFamily) => {
-    if (familyIds(family).some((id) => runningSessionIds.has(id))) return;
-    archiveFamilies([family]);
-  }, [archiveFamilies, runningSessionIds]);
+  const archiveFamily = useMemo(
+    () => archiveIdleFamily.bind(null, archiveFamilies, runningSessionIds),
+    [archiveFamilies, runningSessionIds],
+  );
 
   // Out of the archive: one row's Restore, or an archive menu's Restore all
   // (in parts, as a bulk archive goes; Undo after them, in order).
@@ -2334,18 +2572,15 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     selectedSessionId,
   }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId]);
 
-  const handleGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
-    const olderCount = familiesToArchive(treeSelectionInput, project.key, ARCHIVE_OLDER_THAN_MS, Date.now()).length;
-    setMenu({ kind: "group", project, olderCount, anchor: buttonAnchor(opener, "end"), opener });
-  }, [treeSelectionInput]);
+  const handleGroupMenu = useMemo(
+    () => openProjectGroupMenu.bind(null, treeSelectionInput, setMenu),
+    [treeSelectionInput, setMenu],
+  );
 
-  const archiveOlderSessions = useCallback((project: SidebarProject) => {
-    const ids = familiesToArchive(treeSelectionInput, project.key, ARCHIVE_OLDER_THAN_MS, Date.now());
-    archiveFamilies(ids.flatMap((id) => {
-      const family = familyByRootId.get(id);
-      return family ? [family] : [];
-    }));
-  }, [archiveFamilies, familyByRootId, treeSelectionInput]);
+  const archiveOlderSessions = useMemo(
+    () => archiveOlderProjectSessions.bind(null, treeSelectionInput, familyByRootId, archiveFamilies),
+    [treeSelectionInput, familyByRootId, archiveFamilies],
+  );
 
   // A project's "Delete all sessions…" (and the archive's deletes): the menu
   // turns into its question, focus on Cancel (the sheet's on a phone), so
@@ -2385,10 +2620,10 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     }
   }, [focusAfterCommit, loadSessions, onSessionDeleted, showToast, t]);
 
-  const deleteAllProjectSessions = useCallback((project: SidebarProject) => {
-    const { ids } = familiesToDelete(treeSelectionInput, project.key);
-    void deleteFamilyIds(`project:${project.key}`, ids, () => groupHeaderButton(project.key));
-  }, [deleteFamilyIds, groupHeaderButton, treeSelectionInput]);
+  const deleteAllProjectSessions = useMemo(
+    () => deleteProjectGroupSessions.bind(null, treeSelectionInput, deleteFamilyIds, groupHeaderButton),
+    [treeSelectionInput, deleteFamilyIds, groupHeaderButton],
+  );
 
   // The archive's own menus: a project header's ⋯ (Restore all, Delete
   // all…) and the bar's (fold every project, Restore all, the two deletes).
@@ -2403,10 +2638,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     return back && back.getClientRects().length > 0 ? back : selectedTabButton();
   }, [selectedTabButton]);
 
-  const familiesOf = useCallback((ids: readonly string[]) => ids.flatMap((id) => {
-    const family = familyByRootId.get(id);
-    return family ? [family] : [];
-  }), [familyByRootId]);
+  const familiesOf = useMemo(() => lookupFamilies.bind(null, familyByRootId), [familyByRootId]);
 
   const handleArchiveGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
     setMenu({ kind: "archive-group", project, anchor: buttonAnchor(opener, "end"), opener });
@@ -2424,16 +2656,12 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     });
   }, []);
 
-  const archiveDeleteIds = useCallback((scope: ArchiveDeleteScope | { projectKey: string }) => archivedFamilyIds(
-    treeSelectionInput,
-    scope === "all" ? {} : scope === "old" ? { archivedBefore: Date.now() - ARCHIVED_DELETE_AFTER_MS } : scope,
-  ), [treeSelectionInput]);
+  const archiveDeleteIds = useMemo(() => archiveIdsForScope.bind(null, treeSelectionInput), [treeSelectionInput]);
 
-  const deleteArchived = useCallback((scope: ArchiveDeleteScope | { projectKey: string }) => {
-    const ids = archiveDeleteIds(scope);
-    const runKey = typeof scope === "string" ? `archive:${scope}` : `archive-project:${scope.projectKey}`;
-    void deleteFamilyIds(runKey, ids, () => (typeof scope === "string" ? archiveHeaderButton(null) : archiveHeaderButton(scope.projectKey)));
-  }, [archiveDeleteIds, archiveHeaderButton, deleteFamilyIds]);
+  const deleteArchived = useMemo(
+    () => deleteArchivedSessions.bind(null, archiveDeleteIds, archiveHeaderButton, deleteFamilyIds),
+    [archiveDeleteIds, archiveHeaderButton, deleteFamilyIds],
+  );
 
   // Folding the archive's projects: one header, or (Alt+click, the bar's
   // menu) every one of them. Saved per browser, the newest choice last.
@@ -2441,30 +2669,24 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     setArchiveCollapsed(next);
     saveArchiveCollapsed(next);
   }, []);
-  const setAllArchiveGroupsExpanded = useCallback((expanded: boolean) => {
-    const keys = archiveGroups.map((row) => row.project.key);
-    const others = archiveCollapsed.filter((key) => !keys.includes(key));
-    saveArchiveFolds(expanded ? others : [...others, ...keys]);
-  }, [archiveCollapsed, archiveGroups, saveArchiveFolds]);
-  const handleToggleArchiveGroup = useCallback((projectKey: string, all: boolean) => {
-    const expanded = archiveCollapsed.includes(projectKey);
-    if (all) {
-      setAllArchiveGroupsExpanded(expanded);
-      return;
-    }
-    const others = archiveCollapsed.filter((key) => key !== projectKey);
-    saveArchiveFolds(expanded ? others : [...others, projectKey]);
-  }, [archiveCollapsed, saveArchiveFolds, setAllArchiveGroupsExpanded]);
+  const setAllArchiveGroupsExpanded = useMemo(
+    () => setArchiveGroupsExpanded.bind(null, archiveCollapsed, archiveGroups, saveArchiveFolds),
+    [archiveCollapsed, archiveGroups, saveArchiveFolds],
+  );
+  const handleToggleArchiveGroup = useMemo(
+    () => toggleArchiveProjectGroup.bind(null, archiveCollapsed, saveArchiveFolds, setAllArchiveGroupsExpanded),
+    [archiveCollapsed, saveArchiveFolds, setAllArchiveGroupsExpanded],
+  );
 
   // A group's "+": a new session at once. The current project starts in the
   // sidebar's worktree, another one in its root (the main checkout); the bar
   // above the fresh composer picks another worktree. The group's own key and
   // root go along, so a worktree is never taken for another project, and a
   // pinned project without sessions keeps its server identity.
-  const handleGroupNew = useCallback((project: SidebarProject) => {
-    setMenu(null);
-    startNewSessionIn(newSessionTargetForProject(project, selectedCwd));
-  }, [selectedCwd, startNewSessionIn]);
+  const handleGroupNew = useMemo(
+    () => openGroupNewSession.bind(null, setMenu, startNewSessionIn, selectedCwd),
+    [setMenu, startNewSessionIn, selectedCwd],
+  );
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -2492,48 +2714,31 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     ? (visibleRows.find((row): row is SessionRow => row.kind === "session" && row.key === menu.row.key) ?? menu.row)
     : null;
 
-  const handleSelectFamily = useCallback((family: SessionFamily) => {
-    handleSelectSessionFromList(family.root);
-  }, [handleSelectSessionFromList]);
+  const handleSelectFamily = useMemo(
+    () => selectFamilyRoot.bind(null, handleSelectSessionFromList),
+    [handleSelectSessionFromList],
+  );
 
   // Every group at once: a group's menu, or Alt+click on its header.
   // Re-inserted, so the choices count as the newest ones kept.
-  const setAllGroupsExpanded = useCallback((expanded: (project: SidebarProject) => boolean) => {
-    const next = { ...groupExpansion };
-    for (const project of model.projects) {
-      delete next[project.key];
-      next[project.key] = expanded(project);
-    }
-    saveGroupChoices(next, null);
-  }, [groupExpansion, model.projects, saveGroupChoices]);
+  const { projects, rows } = model;
+  const setAllGroupsExpanded = useMemo(
+    () => expandAllProjectGroups.bind(null, groupExpansion, projects, saveGroupChoices),
+    [groupExpansion, projects, saveGroupChoices],
+  );
 
   // Expanding or collapsing a group only changes the view: it never moves the
   // cwd (picking a project does that, in the files tab). With Alt, every
   // group follows the one clicked, as in a Finder outline.
-  const handleToggleGroup = useCallback((projectKey: string, all: boolean) => {
-    const project = projectByKey.get(projectKey);
-    if (!project) return;
-    const expanded = !isGroupExpanded(project, shownGroupExpansion);
-    if (all) {
-      setAllGroupsExpanded(() => expanded);
-      return;
-    }
-    const next = { ...groupExpansion };
-    // Re-inserted, so the choice counts as the newest one kept.
-    delete next[projectKey];
-    next[projectKey] = expanded;
-    saveGroupChoices(next, [projectKey]);
-  }, [groupExpansion, projectByKey, saveGroupChoices, setAllGroupsExpanded, shownGroupExpansion]);
+  const handleToggleGroup = useMemo(
+    () => toggleProjectGroup.bind(null, groupExpansion, projectByKey, saveGroupChoices, setAllGroupsExpanded, shownGroupExpansion),
+    [groupExpansion, projectByKey, saveGroupChoices, setAllGroupsExpanded, shownGroupExpansion],
+  );
 
   // The window a click opens is the one its row offers now (`nextShown`):
   // decided at the click, by position, so a row that turns selected, unread
   // or running later never shifts it.
-  const handleShowMore = useCallback((key: string) => {
-    const row = model.rows.find((item) => (item.kind === "group-more" && item.projectKey === key)
-      || (item.kind === "pinned-more" && key === PINNED_MORE_KEY));
-    if (row?.kind !== "group-more" && row?.kind !== "pinned-more") return;
-    setMoreShown((prev) => showMoreFamilies(prev, key, row.nextShown));
-  }, [model.rows]);
+  const handleShowMore = useMemo(() => showMoreProjectFamilies.bind(null, rows, setMoreShown), [rows, setMoreShown]);
   const handleShowLess = useCallback((key: string) => {
     setMoreShown((prev) => showLessFamilies(prev, key));
   }, []);
