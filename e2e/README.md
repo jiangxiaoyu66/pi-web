@@ -38,6 +38,13 @@ Coverage:
 - On a desktop the sidebar shows the files below the sessions; Settings ›
   General › File browser brings back the Sessions | Files tabs and returns,
   without remounting the file tree (its file search keeps its query).
+- File-tab ownership can follow the project (default) or the main session.
+  The focused `node e2e/file-tabs-scope.mjs` regression owns an isolated dev
+  server and temporary HOME/agent files: same-project session tab/scroll
+  isolation, independent mode round trips, cross-tab preference sync and
+  page-reload lifetime, without a model prompt. Optionally set
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to a compatible browser executable.
+  This focused script runs separately from `npm run test:e2e`.
 - Unknown sessions and paths outside the fixture project are rejected.
 - Settings › General's theme swatches (`themes.mjs`, a desktop and two phone
   widths, each in its own context): every theme applies its palette, class and

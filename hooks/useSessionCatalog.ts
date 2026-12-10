@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { noteRunningPoll } from "@/lib/page-debug";
 import { createServerClock } from "@/lib/unread-markers";
 import type { SessionInfo } from "@/lib/types";
+import { isRunningSnapshot, type SessionFilterAvailability } from "@/lib/sidebar-session-filters";
 
 // The sidebar's session catalog: the session list (a quick summary first, then the
 // details), the sets of sessions that run, wait for input, or wait for a subagent's
@@ -62,6 +63,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
   const [sessionDetailsLoaded, setSessionDetailsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  const [runningSnapshotAvailability, setRunningSnapshotAvailability] = useState<SessionFilterAvailability>("loading");
   const [awaitingInputSessionIds, setAwaitingInputSessionIds] = useState<Set<string>>(() => new Set());
   // Sessions whose subagents can still report back with a run there: not done yet (#1434).
   const [subagentsActiveSessionIds, setSubagentsActiveSessionIds] = useState<Set<string>>(() => new Set());
@@ -106,13 +108,15 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
       if (!summary || !needsDetails) setSessionDetailsLoaded(true);
       // Treat the fetched running set as an initial fallback only. Once the
       // lightweight poll is live, a slow session-list fetch cannot overwrite it.
-      if (!runningPollAuthoritativeRef.current) {
+      const runningIds = data.runningSessionIds;
+      if (!runningPollAuthoritativeRef.current && isRunningSnapshot(runningIds)) {
         currentSuppressedCompletionSessionIdsRef.current = new Set(
           data.completionNotificationSuppressedSessionIds ?? [],
         );
         runningObservedAtRef.current = { latest: Date.now(), before: runningObservedAtRef.current.latest };
-        setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
+        setRunningSessionIds((previous) => sameIdsOr(previous, runningIds));
         setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
+        setRunningSnapshotAvailability("ready");
       }
       onSessionsLoadedRef.current?.(data.sessions);
       setError(null);
@@ -196,7 +200,6 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
         });
         httpStatus = res.status;
         if (!res.ok) return;
-        outcome = "ok";
         const data = await res.json() as {
           sessionListVersion: number;
           runningSessionIds?: string[];
@@ -208,6 +211,9 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
         };
         answeredAt = Date.now();
         if (stopped || controller !== current) return;
+        const runningIds = data.runningSessionIds;
+        if (!isRunningSnapshot(runningIds)) return;
+        outcome = "ok";
         runningPollAuthoritativeRef.current = true;
         if (typeof data.serverNow === "number") serverClockRef.current?.note(data.serverNow, startedAt, answeredAt);
         // The request's start: the server saw this set no earlier, so a marker dated by it is never late.
@@ -223,9 +229,10 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
         const applyRunning = () => {
           if (applied || stopped || controller !== current) return;
           applied = true;
-          setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
+          setRunningSessionIds((previous) => sameIdsOr(previous, runningIds));
           setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
           setSubagentsActiveSessionIds((previous) => sameIdsOr(previous, data.subagentsActiveSessionIds ?? []));
+          setRunningSnapshotAvailability("ready");
         };
         // Pins and archive changed in another window: reload them.
         noteUiRevision(data.sessionUiStateRevision);
@@ -243,7 +250,12 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
         // Keep the last known state; the next visible-tab poll retries.
         outcome = current.signal.aborted ? "aborted" : "error";
       } finally {
-        if (controller === current) controller = null;
+        if (controller === current) {
+          if (!stopped && outcome === "error") {
+            setRunningSnapshotAvailability((previous) => previous === "ready" ? previous : "unavailable");
+          }
+          controller = null;
+        }
         schedule();
         // Assignments only, after the next poll is scheduled: it cannot change how polling goes on.
         noteRunningPoll(startedAt, outcome, httpStatus, answeredAt);
@@ -273,7 +285,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
   return {
     allSessions, setAllSessions, loading, sessionDetailsLoaded, error,
     runningSessionIds, awaitingInputSessionIds, subagentsActiveSessionIds,
-    loadSessions,
+    runningSnapshotAvailability, loadSessions,
     /** When the running sets were last observed, on this page's clock (see the sidebar's markers). */
     runningObservedAtRef,
     serverClockRef,

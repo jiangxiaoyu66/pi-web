@@ -2,6 +2,22 @@
 
 分支、数据目录、启动及同步约定见 [Miro 工作流](miro-workflow.md)；本 Fork 的稳定主线是 `miro/main`，开发集成为 `miro/dev`。首次整理与 PiWeb 0.18.0 / Pi 1.6.0 升级的完整验收见 [升级记录](miro-upgrade-2026-11-25.md)：3820 项通过、0 失败、2 项原有跳过，并完成隔离真实 HTTP 重启与全部定制浏览器回归。下列各功能小节保留其阶段性专项证据，正式服务状态以部署回执为准。
 
+## 文件标签按项目或会话归属
+
+设置 → 常规 →「文件标签跟随」选择项目（默认）或会话。浏览器保存选择并跨标签页同步；两种模式各自保留文件、活动项与阅读位置，刷新清空页内文件状态，不迁移另一模式的标签。会话模式以主会话为归属；首条发送将草稿工作区升格为正式 ID，迟到结果不切走当前聊天。终端、侧聊与扩展面板仍使用原生命周期。
+
+接入：`hooks/useFileTabsScope.ts`、`components/AppShell.tsx`、`components/file-tab-state.ts`、`SettingsPanel.tsx`。保留官方隐藏文件 viewer 缓存和编辑草稿；generation 隔离跨工作区迟到状态，移动/删除仍更新暂存工作区。回归：`components/AppShell.file-scope.test.mjs`、`hooks/useFileTabsScope.test.mjs`、`e2e/file-tabs-scope-live.mjs`。
+
+Web 文件面板没有扩展插槽。此前核对的 [#1107](https://github.com/agegr/pi-web/pull/1107) 仅提供项目恢复；上游提供等价双模式归属后再移除此接入。历史浏览器证据不视为本次合并验收。
+
+## Sidebar conversation filters
+
+The sidebar toolbar's filter button opens Last active (All, Today, Last 3 days) and AI status (All, Running, Ended). Both conditions must match. Calendar boundaries use the viewer's local timezone; Ended means not running, not task completion. Clear filters removes the saved browser preference.
+
+`SessionSidebar`, `SessionSearch`, and `lib/session-tree.ts` filter project, recent, pinned, archive, and search rows only; bulk actions retain their original scope. Main search hits follow family activity/status; side-chat hits use their own. Filtered views wait for catalog details and a valid running snapshot; a failed first poll is not an empty running set. The current catalog hook owns that availability state.
+
+Tests: `lib/sidebar-session-filters.test.mjs`, `components/SessionSidebar.test.mjs`, `components/SessionSearch.test.mjs`. This Web list has no extension slot; remove the customization once upstream offers equivalent filters. The prior Issue/PR search failed with TLS, so upstream plans are unknown.
+
 ## 会话技能概览
 
 - 顶部「技能」显示当前分支去重后的技能数；单轮过程统计旁提供本轮入口。面板沿用「工具 / 系统」的顶部下拉布局，左侧按真实来源、目录分组，搜索和范围切换固定，目录与右侧正文独立滚动；右侧复用 Markdown 渲染和现有 IDE 按钮，不提供源码编辑。
@@ -35,6 +51,12 @@
 - `SessionSidebar.tsx` 从当前 cwd 的列表及服务端 `currentWorktreePath` 提取 `currentBranch`；`lib/new-session-context.ts` 独立传递展示信息并纳入变化签名，切换目录不沿用旧分支；`ProjectWorktreePicker.tsx` 仅调整 inline 展示。原文件区切换器、`isTopLevel` 和项目身份规则不变，不增加接口、授权或配置。
 - 验证：`lib/new-session-context.test.mjs`、`components/ProjectWorktreePicker.test.mjs`、`hooks/new-session-switch.test.mjs` 共 29/29 通过，含子目录只读展示、无分支隐藏、桌面/手机渲染、跨目录旧分支隔离及既有 #1289 身份回归；`tsc --noEmit --incremental false`、改动代码 ESLint、`git diff --check` 通过。未运行浏览器交互、全量测试或构建，未启动服务。
 - 此展示属于 Web UI，扩展没有对应栏位插槽。上游提供等价展示后可移除此定制；本轮未进行网络调研。
+
+## 全局技能：加载与隐藏分离
+
+设置 › Skills 的「全局加载」控制 Pi 是否加载这个全局资源；不改技能文件。原有提示词可见性、组开关仍编辑 `disable-model-invocation`，隐藏时手动命令可用。仅管理视图补回可恢复的全局禁用项；若当前项目显式加载该技能，命令、正文读取和手动调用仍按项目实际加载结果判断。同名资源按 Pi 优先级加载。新会话和 `/reload` 读取设置，浏览器刷新不能重载已有会话。
+
+`lib/global-skill-loading.ts` 复用 SDK 资源发现与精确 `-path` 过滤；按来源写全局 `skills` 或包条目的 `skills`。按 SDK 预演后加锁保存；若会连带修改其他技能，不写入。`app/api/skills/route.ts` 和 `components/SkillsConfig.tsx` 提供管理视图；不扩展 Pi 运行时。上游 [#1021](https://github.com/agegr/pi-web/pull/1021) 只有分组开关，提供等价可恢复的加载管理后可移除此接入。回归：`lib/global-skill-loading.test.mjs`（真实 SDK 会话）、`e2e/global-skill-loading.mjs`（隔离目录、真实 HTTP 写入）。
 
 ## 复制会话 JSONL 文件路径
 

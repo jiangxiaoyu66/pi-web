@@ -119,6 +119,10 @@ ${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-web/mcp-categories.json
 - 技能总览的真实浏览器验收仍未补做；不把静态/集成测试或历史 HTTP 200 当作视觉通过。本轮没有新增真实页面浏览器验收、付费模型调用、Next build、push、部署或服务启停；稳定安装未改动。
 - 开发地址 `http://127.0.0.1:30142/` 已用 curl 验证 HTTP 200；交付前再次只读复核，不重启服务。私有 `.pi/mcp.json`、`.pi/pi-cast/`、项目运行配置和临时产物不提交。
 
+## 当前升级候选（2026-12-01，尚未提交/部署）
+
+`sync/0.20.0-20261201` 从 `58d164f6` 合并固定官方 v0.20.0 `ef517d7c86c6f2fbc66a901d6ff2f2215f905116`，Pi 全包精确 `1.7.0`。仓库跟踪 `package-lock.json`，发布 workflow 使用 `npm ci`；本轮按该锁安装（包括 devDependencies）验证，不再假设仓库不带锁。恢复点、保留定制、测试和未验证项见 [升级记录](miro-upgrade-2026-12-01.md)。此候选不代表 `miro/main` 或本机服务已升级。
+
 ## 本次迁移起点（2026-11-25）
 
 - 原工作分支：`feat/open-in-editor`，HEAD `28b594718e23a3a1c3653be3aaebfa8dd29e6519`；大量定制此前未提交。

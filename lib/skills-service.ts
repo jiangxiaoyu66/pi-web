@@ -5,7 +5,9 @@ import { annotateSkillsWithInstallInfo } from "@/lib/skill-lock";
 import { annotateSkillGrouping } from "@/lib/skill-grouping";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "@/lib/project-trust";
 
-export async function loadSkillsWithInstallInfo(cwd: string): Promise<SkillsResponse> {
+import { managementSkills } from "./global-skill-loading";
+
+export async function loadSkillsWithInstallInfo(cwd: string, management = false): Promise<SkillsResponse> {
   const agentDir = getAgentDir();
   // Extensions add skills only through `resources_discover` at session_start,
   // which a listing never runs, so loading them here would only import every
@@ -17,7 +19,7 @@ export async function loadSkillsWithInstallInfo(cwd: string): Promise<SkillsResp
   const withOrigins = skills.map(skill => ({ ...skill, sourceInfo: inheritedByPath.get(resourceKey(skill.filePath)) ?? skill.sourceInfo }));
   return {
     skills: annotateSkillGrouping(
-      annotateSkillsWithInstallInfo(withOrigins as SkillInfo[], { cwd, agentDir }),
+      annotateSkillsWithInstallInfo(management ? await managementSkills(withOrigins as SkillInfo[], agentDir) : withOrigins as SkillInfo[], { cwd, agentDir }),
       { cwd, agentDir },
     ),
     diagnostics,

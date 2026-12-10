@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { authenticateLocalContext, localBrowserAuth } from './local-server-auth.mjs';
-const base = 'http://127.0.0.1:30142', cwd = '/fixture/tabs', id = 'tabs-fixture';
+const base = process.env.E2E_BASE_URL || 'http://127.0.0.1:30142', cwd = '/fixture/tabs', id = 'tabs-fixture';
 const make = (name, scope) => ({ name, displayName: name, scope, filePath: `/fixture/${scope}/${name}.md`, enabled: true, tools: ['read'], systemPrompt: 'Fixture prompt', description: 'Fixture', loadSkills: true, loadExtensions: true, promptMode: 'append', inheritContext: false, runInBackground: false });
 let profiles = [make('editable', 'global'), make('readonly', 'builtin')];
 const writes = [];

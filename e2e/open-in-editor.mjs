@@ -102,7 +102,9 @@ async function checkLayout(placement) {
   await menu.waitFor();
   await page.keyboard.press("Escape");
   await row.hover();
-  assert.equal(await row.locator("a[download]").count(), 1, "original download retained");
+  await row.locator('.file-tree-more-action').click();
+  await page.getByRole('menuitem', { name: '下载', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await row.click();
   const viewerButton = page.locator(".file-viewer-actions .editor-open-button");
   await viewerButton.waitFor();
@@ -132,7 +134,7 @@ async function checkLayout(placement) {
     });
     measurements.push({ placement, width, ...geometry });
     assert.ok(Math.abs(geometry.sidebar.width - width) <= 1, "actual sidebar width");
-    assert.equal(geometry.buttons.length, placement === "below" ? 8 : 7);
+    assert.equal(geometry.buttons.length, placement === "below" ? 9 : 8);
     assert.equal(geometry.buttons[2].name, "在编辑器中打开…", "editor follows the file manager");
     const first = geometry.buttons[0];
     for (const [index, button] of geometry.buttons.entries()) {

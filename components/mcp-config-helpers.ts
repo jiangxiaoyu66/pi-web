@@ -29,7 +29,7 @@ import type {
 import type { MessageKey } from "@/lib/i18n/types";
 import type { McpImportFieldValue, McpImportNote } from "@/lib/mcp-import";
 import { itemsToSwitch } from "./settings-ui-helpers";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage } from "../lib/errors";
 
 // Pure helpers for Settings › MCP (components/McpConfig.tsx): what each row
 // shows, how the groups are built, and how the overview is loaded. Client-safe:

@@ -273,7 +273,7 @@ try {
   // Copy may be polished; require both semantic guarantees rather than exact prose.
   const deletionSurface = page.locator('.sidebar-menu, .sidebar-sheet').filter({ has: page.getByRole('button', { name: 'Delete category', exact: true }) });
   await expect(deletionSurface).toContainText(/category/i);
-  await expect(deletionSurface).toContainText(/servers.*remain|servers.*not.*(remove|delete)/i);
+  await expect(deletionSurface).toContainText(/Entries are kept and move to Uncategorized/i);
   await deletionSurface.getByRole('button', { name: 'Delete category', exact: true }).click();
   await expect(global.locator(`.mcp-category-section[data-category-id="${groupId}"]`)).toHaveCount(0);
   await expect(global.locator('.mcp-category-section[data-category-id=""]').getByRole('button', { name: 'Move shared to category', exact: true })).toBeVisible();

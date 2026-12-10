@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { createJiti } from "jiti";
 
 const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const start = source.indexOf("  const sideTabOwner = activeSessionFamily?.root.id ?? null;");
+const start = source.indexOf("  const activeAgentTab = agentTabs.find(");
 const end = source.indexOf("  // sessionStorage is empty during SSR.", start);
 assert.ok(start !== -1 && end > start);
 const effect = stripTypeScriptTypes(source.slice(start, end));
@@ -27,6 +27,7 @@ test("switching main sessions swaps their side tabs without removing subagent ta
     sideTabOwnerRef: { current: "main-a" },
     sideTabsReadyRef: { current: true },
     sideTabsSavedOnWorkspaceSwitchRef: { current: false },
+    fileWorkspaceGeneration: 0, fileWorkspaceGenerationRef: { current: 0 },
     agentTabs: [
       { sessionId: "side-a", label: "A", side: true },
       { sessionId: "child-a", label: "Plan" },
@@ -36,7 +37,7 @@ test("switching main sessions swaps their side tabs without removing subagent ta
     catalogLoaded: true,
     initialSessionRestored: true,
     fileTabs: [], terminalTabs: [], sessionCatalog: sessions,
-    restoreSideTabs, sideTabsKey,
+    restoreSideTabs, sideTabsKey, LONG_LIVED_UI_TAB_PREFIX: "extension:",
     window: { sessionStorage: { getItem: (key) => store.get(key) ?? null } },
     rememberSideTabs(key) {
       store.set(sideTabsKey(key), JSON.stringify({ tabs: context.agentTabs.filter((tab) => tab.side), activeId: context.activeFileTabId, open: context.rightPanelOpen }));
@@ -58,6 +59,28 @@ test("switching main sessions swaps their side tabs without removing subagent ta
   run();
   assert.deepEqual(Array.from(context.agentTabs, (tab) => tab.sessionId), ["child-a", "side-a"]);
   assert.equal(context.activeFileTabId, "agent:side-a");
+});
+
+test("restoring side tabs cannot take focus from a surviving terminal or subagent", () => {
+  const writes = [];
+  const context = vm.createContext({
+    activeSessionFamily: { root: { id: "main-a" } }, selectedSession: { id: "main-a" },
+    sideTabOwnerRef: { current: "main-b" }, sideTabsReadyRef: { current: true },
+    sideTabsSavedOnWorkspaceSwitchRef: { current: false },
+    fileWorkspaceGeneration: 1, fileWorkspaceGenerationRef: { current: 2 },
+    catalogLoaded: true, initialSessionRestored: true, agentTabs: [{ sessionId: "child", label: "Plan" }],
+    fileTabs: [], terminalTabs: [{ id: "abcd".repeat(8) }], rightPanelOpen: true,
+    restoreSideTabs, sideTabsKey, sessionCatalog: sessions, LONG_LIVED_UI_TAB_PREFIX: "extension:",
+    window: { sessionStorage: { getItem: () => JSON.stringify({ tabs: [{ sessionId: "side-a", label: "A" }], activeId: "agent:side-a", open: false }) } },
+    rememberSideTabs() {}, setAgentTabs() {}, useEffect(callback) { callback(); },
+    setActiveFileTabId(id) { writes.push(id); }, setRightPanelOpen(open) { writes.push(open); },
+  });
+  for (const active of ["agent:child", context.terminalTabs[0].id, "extension:panel"]) {
+    context.sideTabOwnerRef.current = "main-b";
+    context.activeFileTabId = active;
+    vm.runInContext(`{ ${effect} }`, context);
+    assert.deepEqual(writes, []);
+  }
 });
 
 test("two unnamed side tabs match the Agents list regardless of open order", () => {
@@ -96,6 +119,7 @@ test("a project switch still drops subagent tabs but saves the current side tabs
     fileTabs: [], rightPanelOpen: true,
     fileWorkspaceStatesRef: { current: new Map() },
     fileWorkspaceGenerationRef: { current: 0 },
+    fileProjectChangedRef: { current: false },
     sideTabsReadyRef: { current: true },
     sideTabOwnerRef: { current: "main-a" },
     sideTabsSavedOnWorkspaceSwitchRef: { current: false },

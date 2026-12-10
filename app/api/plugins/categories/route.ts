@@ -1,4 +1,6 @@
 import { categoryRoute } from "@/lib/category-route";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const { GET, POST } = categoryRoute("plugins");
+const handlers = categoryRoute("plugins");
+export function GET(req: Request) { return handlers.GET(req); }
+export const POST = handlers.POST;

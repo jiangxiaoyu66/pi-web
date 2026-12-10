@@ -55,6 +55,7 @@ try {
       unexpectedWrites.push(`${method} ${path}`);
       return json({ error: 'Blocked by test' }, 409);
     }
+    if (path === '/api/plugins/display') return json({ version: 1, entries: {} });
     if (path === '/api/plugins') return json(plugins());
     if (path === '/api/sessions') return json({ sessions: [info], runningSessionIds: [], awaitingInputSessionIds: [] });
     if (path === `/api/sessions/${sessionId}`) return json({ sessionId, filePath: info.path, info, tree: [], context: { messages: [], entryIds: [], hasMore: false } });
@@ -70,7 +71,7 @@ try {
     return json({});
   });
   const page = await context.newPage();
-  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('pageerror', error => { pageErrors.push(error.message); console.error(error.stack); });
   await page.goto(`${base}/?session=${sessionId}`, { waitUntil: 'domcontentloaded' });
   const button = (name) => page.getByRole('button', { name, exact: true });
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -90,9 +91,10 @@ try {
     await button(`Move ${name} to category`).click();
     await page.getByRole('menuitemradio', { name: group, exact: true }).click();
   };
-  const category = (area, name) => area.locator('.mcp-category-section').filter({ has: page.locator('.mcp-category-title').filter({ hasText: name }) });
+  const category = (area, name) => area.locator('.mcp-category-section').filter({ has: page.locator('.mcp-category-title').filter({ hasText: name }) }).first();
   const row = (area, name) => area.locator('.config-sidebar-item').filter({ hasText: name });
-  await expect(sidebar.getByRole('tab', { name: 'By source' })).toHaveAttribute('aria-selected', 'true');
+  await expect(sidebar.getByRole('tab', { name: 'By group' })).toHaveAttribute('aria-selected', 'true');
+  await switchTo(sidebar, 'By source');
   await expect(row(sidebar, 'ask-user-web')).toBeVisible();
   await expect(row(sidebar, 'npm:qa-')).toHaveCount(0);
   await page.screenshot({ path: join(artifacts, 'extensions-only-source.png') });
@@ -102,7 +104,7 @@ try {
   const groupTab = sidebar.getByRole('tab', { name: 'By group' });
   await expect(groupTab).toBeFocused();
   await expect(groupTab).toHaveAttribute('aria-selected', 'true');
-  await button('New category in this workspace').click();
+  await sidebar.locator('.plugin-management-section').first().getByRole('button', { name: 'New category in this workspace', exact: true }).click();
   await page.getByRole('textbox', { name: 'Category name' }).fill('Daily tools');
   await button('Save').click();
   await move('ask-user-web', 'Daily tools');
@@ -115,9 +117,11 @@ try {
   for (const scope of ['global', 'project']) await move(`npm:qa-${scope}`, 'Daily tools');
   let group = category(sidebar, 'Daily tools');
   await expect(group.locator('.config-sidebar-item')).toHaveCount(3);
-  await expect(group.locator('.plugin-category-scope')).toHaveText(['global', 'global', 'project']);
+  for (const [name, scope] of [['ask-user-web', 'global'], ['npm:qa-global', 'global'], ['npm:qa-project', 'project']]) {
+    await expect(group.locator('.plugin-category-row').filter({ has: page.locator('.config-sidebar-item').filter({ hasText: name }) }).locator('.plugin-purpose-fields')).toContainText(`In use · ${scope}`);
+  }
   await expect(sidebar.locator('.config-sidebar-group-switch, [role="switch"], [role="checkbox"]')).toHaveCount(0);
-  await button('Category actions: Daily tools').click();
+  await group.getByRole('button', { name: 'Category actions: Daily tools', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
   await page.getByRole('textbox', { name: 'Category name' }).fill('Renamed tools');
   await button('Save').click();
@@ -148,13 +152,14 @@ try {
   await page.getByText('管理项目能力', { exact: true }).click();
   const projectDialog = page.getByRole('dialog', { name: '项目能力' });
   await projectDialog.getByRole('tab', { name: /^插件/ }).click();
+  await switchTo(projectDialog, 'By source');
   await expect(projectDialog.locator('[data-group-id="插件:extensions"]')).toBeVisible();
   await switchTo(projectDialog, 'By group');
   const projectGroup = category(projectDialog, 'Renamed tools');
   await expect(projectGroup.locator('.config-sidebar-item')).toHaveCount(3);
   await expect(projectDialog.locator('.config-sidebar-group-switch, [role="switch"], [role="checkbox"]')).toHaveCount(0);
   await page.screenshot({ path: join(artifacts, 'project-mixed-groups.png') });
-  await button('Category actions: Renamed tools').click();
+  await projectGroup.getByRole('button', { name: 'Category actions: Renamed tools', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Delete category', exact: true }).click();
   await button('Delete category').click();
   await expect(projectGroup).toHaveCount(0);
