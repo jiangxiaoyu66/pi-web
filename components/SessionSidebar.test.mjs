@@ -529,23 +529,9 @@ test("the running poll keeps the same Set while the running ids stay the same", 
   assert.equal(sameIdsOr(empty, []), empty);
 });
 
-test("replaying unread markers at hydration schedules cleanup only for covered marks", async () => {
-  const { unreadIdsOf, withoutReadMarks } = await jiti.import("@/lib/unread-markers.ts");
-  const effect = between("  const readAt = uiState.readAt;", "  // What the read triggers");
-  const readAt = { a: 10 };
-  const updaters = [];
-  for (const entries of [[], [], [["a", 11]], [["a", 10]]]) {
-    vm.runInNewContext(effect, {
-      uiState: { readAt }, unreadMarks: new Map(entries), unreadIdsOf, withoutReadMarks,
-      useMemo: (compute) => compute(), useEffect: (run) => run(),
-      setUnreadMarks: (update) => updaters.push(update),
-    });
-    assert.equal(updaters.length, entries[0]?.[1] === 10 ? 1 : 0);
-  }
-  const update = updaters[0];
-  assert.deepEqual([...update(new Map([["a", 10], ["b", 1]]))], [["b", 1]]);
-  const newer = new Map([["a", 11]]);
-  assert.equal(update(newer), newer);
+test("sidebar delegates unread cleanup to the hook tested against React's rebased updates", () => {
+  assert.match(source, /useDropReadMarks\(setUnreadMarks, readAt\)/);
+  assert.match(source, /unreadIdsOf\(unreadMarks, readAt\)/);
 });
 
 test("a read or a mark in another tab reaches this one: the storage handler adopts that tab's write", async () => {

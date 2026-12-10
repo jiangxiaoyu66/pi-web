@@ -116,6 +116,7 @@ import { focusIfLost, type FocusDocument } from "@/lib/stacked-dialog";
 import { RUNNING_SESSIONS_POLL_MS, sameIdsOr, useSessionCatalog } from "@/hooks/useSessionCatalog";
 import { useWorktreeListing } from "@/hooks/useWorktreeListing";
 import { useCustomProjectPath } from "@/hooks/useCustomProjectPath";
+import { useDropReadMarks } from "@/hooks/useDropReadMarks";
 import {
   applyUnreadMarksStorageEvent,
   manualMarkTime,
@@ -124,7 +125,6 @@ import {
   serializeUnreadMarks,
   unreadIdsOf,
   UNREAD_SESSIONS_STORAGE_KEY,
-  withoutReadMarks,
 } from "@/lib/unread-markers";
 import { isPageAttended, subscribePageAttention } from "@/lib/user-attention";
 import { useFilesPlacement } from "@/hooks/useFilesPlacement";
@@ -347,7 +347,7 @@ type SessionRow = Extract<SidebarRow, { kind: "session" }>;
  */
 type SidebarMenuState =
   | { kind: "row"; row: SessionRow; anchor: SidebarMenuAnchor; opener: HTMLElement | null }
-  | { kind: "group"; project: SidebarProject; olderCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
+  | { kind: "group"; project: SidebarProject; olderCount: number; allCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
   | { kind: "archive-group"; project: SidebarProject; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
   | { kind: "archive"; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: ArchiveDeleteScope }
   /** The files' Upload key: files, or a folder with its subfolders. */
@@ -444,8 +444,6 @@ function createTempSessionId(): string {
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
-
-
 
 interface ArchiveOperations {
   applyUiState: ReturnType<typeof useSessionUiState>["apply"];
@@ -578,17 +576,20 @@ function openProjectGroupMenu(
   project: SidebarProject,
   opener: HTMLElement,
 ): void {
-  const olderCount = familiesToArchive(input, project.key, ARCHIVE_OLDER_THAN_MS, Date.now()).length;
-  setMenu({ kind: "group", project, olderCount, anchor: buttonAnchor(opener, "end"), opener });
+  const now = Date.now();
+  const olderCount = familiesToArchive(input, project.key, ARCHIVE_OLDER_THAN_MS, now).length;
+  const allCount = familiesToArchive(input, project.key, "all", now).length;
+  setMenu({ kind: "group", project, olderCount, allCount, anchor: buttonAnchor(opener, "end"), opener });
 }
 
-function archiveOlderProjectSessions(
+function archiveProjectSessions(
   input: Parameters<typeof familiesToArchive>[0],
   familyByRootId: ReadonlyMap<string, SessionFamily>,
   archiveFamilies: (families: readonly SessionFamily[]) => void,
+  olderThanMs: number | "all",
   project: SidebarProject,
 ): void {
-  const ids = familiesToArchive(input, project.key, ARCHIVE_OLDER_THAN_MS, Date.now());
+  const ids = familiesToArchive(input, project.key, olderThanMs, Date.now());
   archiveFamilies(lookupFamilies(familyByRootId, ids));
 }
 
@@ -710,8 +711,10 @@ function toggleArchiveProjectGroup(
   saveArchiveFolds(expanded ? others : [...others, projectKey]);
 }
 
+/** `title` cut to `max` code points and an ellipsis: an emoji is never cut in half. */
 function shortTitle(title: string, max: number): string {
-  return title.length > max ? `${title.slice(0, max)}…` : title;
+  const points = Array.from(title);
+  return points.length > max ? `${points.slice(0, max).join("")}…` : title;
 }
 
 /** The element that has focus, for the folder picker to give it back to (Ctrl+Alt+N's composer). */
@@ -1064,16 +1067,11 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   });
 
   // Reads shared across browsers (#1559, lib/unread-markers.ts): the rows
-  // show this browser's markers that no read covers, and covered ones go.
+  // show this browser's markers that no read covers, and a new read drops
+  // the ones it covers.
   const readAt = uiState.readAt;
   const unreadSessionIds = useMemo(() => unreadIdsOf(unreadMarks, readAt), [unreadMarks, readAt]);
-  useEffect(() => {
-    // Hydration can replay a running snapshot with a new, equivalent map.
-    // Do not schedule another update unless a read actually covers a mark.
-    if (unreadSessionIds.size < unreadMarks.size) {
-      setUnreadMarks((prev) => withoutReadMarks(prev, readAt));
-    }
-  }, [readAt, unreadMarks, unreadSessionIds]);
+  useDropReadMarks(setUnreadMarks, readAt);
 
   // What the read triggers below read when they fire: an input, a poll's
   // answer, a selection; never a closure from an older render.
@@ -1772,7 +1770,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       // Only a listing for this cwd can supply display metadata. Never use
       // the main-checkout fallback from a previous directory's listing.
       currentBranch: worktreeState?.forCwd === selectedCwd && worktreeState.isGit
-        ? worktreeState.worktrees.find((entry) => entry.path === worktreeState.currentWorktreePath)?.branch ?? null
+        ? worktreeState.currentBranch ?? worktreeState.worktrees.find((entry) => entry.path === worktreeState.currentWorktreePath)?.branch ?? null
         : null,
       worktrees: listed ? worktreeState.worktrees.map(({ path, branch, isMain }) => ({ path, branch, isMain })) : null,
       currentWorktreePath: listed ? currentWorktreePath : null,
@@ -2380,7 +2378,12 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   );
 
   const archiveOlderSessions = useMemo(
-    () => archiveOlderProjectSessions.bind(null, treeSelectionInput, familyByRootId, archiveFamilies),
+    () => archiveProjectSessions.bind(null, treeSelectionInput, familyByRootId, archiveFamilies, ARCHIVE_OLDER_THAN_MS),
+    [treeSelectionInput, familyByRootId, archiveFamilies],
+  );
+
+  const archiveAllSessions = useMemo(
+    () => archiveProjectSessions.bind(null, treeSelectionInput, familyByRootId, archiveFamilies, "all"),
     [treeSelectionInput, familyByRootId, archiveFamilies],
   );
 
@@ -2662,6 +2665,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       projects: model.projects,
       groupExpansion: shownGroupExpansion,
       olderCount: menu.olderCount,
+      allCount: menu.allCount,
       archivedCount: archiveIndex.countByProject.get(project.key) ?? 0,
       deletableCount: deletable.ids.length,
       fileManagerLabel: fileManagerPlatformName === null ? null : fileManagerLabel,
@@ -2679,6 +2683,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
       move: (anchorKey, position) => moveProject(project.key, anchorKey, position),
       setAllExpanded: setAllGroupsExpanded,
       archiveOlder: () => archiveOlderSessions(project),
+      archiveAll: () => archiveAllSessions(project),
       viewArchived: () => openArchiveView(project.key),
       askDelete: () => askProjectDelete(project.key, true),
     }, t);

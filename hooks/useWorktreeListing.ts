@@ -20,6 +20,7 @@ export interface WorktreeListing {
   isTopLevel: boolean;
   /** Canonical path of the checkout containing forCwd, resolved server-side. */
   currentWorktreePath: string | null;
+  currentBranch: string | null;
   worktrees: WorktreeChoice[];
 }
 
@@ -29,6 +30,7 @@ interface WorktreeListingBody {
   isGit?: boolean;
   isTopLevel?: boolean;
   currentWorktreePath?: string | null;
+  currentBranch?: string | null;
   worktrees?: WorktreeChoice[];
   removedWorktree?: boolean;
   error?: string;
@@ -80,6 +82,7 @@ export function useWorktreeListing(selectedCwd: string | null, refreshKey: numbe
           isGit: d.isGit ?? false,
           isTopLevel: d.isTopLevel ?? false,
           currentWorktreePath: d.currentWorktreePath ?? null,
+          currentBranch: d.currentBranch ?? null,
           worktrees: d.worktrees ?? [],
         });
       })

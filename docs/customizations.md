@@ -48,7 +48,7 @@ Tests: `lib/sidebar-session-filters.test.mjs`, `components/SessionSidebar.test.m
 ## 新会话顶部显示当前分支
 
 - 新会话上下文栏只要有分支就显示，包含仓库子目录；没有分支（非 Git、detached HEAD 或尚未取得有效列表）则隐藏。子目录仅显示文本，不提供 worktree 菜单。
-- `SessionSidebar.tsx` 从当前 cwd 的列表及服务端 `currentWorktreePath` 提取 `currentBranch`；`lib/new-session-context.ts` 独立传递展示信息并纳入变化签名，切换目录不沿用旧分支；`ProjectWorktreePicker.tsx` 仅调整 inline 展示。原文件区切换器、`isTopLevel` 和项目身份规则不变，不增加接口、授权或配置。
+- `SessionSidebar.tsx` 从匹配当前 cwd 的响应读取服务端 `currentBranch`（旧响应可从对应 checkout 推得）；`lib/new-session-context.ts` 独立传递展示信息并纳入变化签名，切换目录不沿用旧分支；`ProjectWorktreePicker.tsx` 仅调整 inline 展示。原文件区切换器、`isTopLevel` 和项目身份规则不变，不增加接口、授权或配置。
 - 验证：`lib/new-session-context.test.mjs`、`components/ProjectWorktreePicker.test.mjs`、`hooks/new-session-switch.test.mjs` 共 29/29 通过，含子目录只读展示、无分支隐藏、桌面/手机渲染、跨目录旧分支隔离及既有 #1289 身份回归；`tsc --noEmit --incremental false`、改动代码 ESLint、`git diff --check` 通过。未运行浏览器交互、全量测试或构建，未启动服务。
 - 此展示属于 Web UI，扩展没有对应栏位插槽。上游提供等价展示后可移除此定制；本轮未进行网络调研。
 
@@ -78,7 +78,7 @@ Tests: `lib/sidebar-session-filters.test.mjs`, `components/SessionSidebar.test.m
 
 ## URL 启动时聚焦输入框
 
-- **用法**：打开 `/?autofocus=1`，或在已有 `?cwd=…` / `?session=…` 地址后追加 `&autofocus=1`。只有值为 `1` 才启用，默认行为不变。
+- **用法**：v0.22.0 桌面默认聚焦。手机或粗指针设备仍需显式打开 `/?autofocus=1`，或在已有 `?cwd=…` / `?session=…` 地址后追加 `&autofocus=1`；其他值不视作移动端 opt-in。
 - **实现**：`AppShell.tsx` 在初始导航时保留参数；主 `ChatWindow.tsx` 加载完成、消息框挂载且没有扩展对话框时报告就绪，再调用现有 `ChatInputHandle.focus()`。每次页面加载只尝试一次，不在后续会话切换、轮询或手动失焦后重复聚焦；已有其他控件焦点或模态框时放弃，不抢焦点。
 - **边界**：仅聚焦，不发送消息、不请求麦克风、不启动豆包语音；移动端是否弹出当前输入法由实际浏览器和系统决定，PWA 无豁免。
 - **验证**：`AppShell.autofocus.test.mjs` 与原 `ChatInput.focus.test.mjs` 共 24 项通过；TypeScript 与改动文件 ESLint 通过。独立无头 Chrome 验证桌面及 393px 手机模拟下参数开/关、聚焦后直接输入、手动失焦后不重抢，均无页面错误；未使用真实 OPPO 验证软键盘。

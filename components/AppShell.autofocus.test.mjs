@@ -28,11 +28,14 @@ for (const query of ["", "?autofocus=0", "?autofocus=true", "?autofocus=1", "?cw
   });
 }
 
-function setup({ requested = true, ready = true, modal = false, otherFocus = false } = {}) {
+function setup({ requested = true, ready = true, modal = false, otherFocus = false, mobile = false, coarse = false } = {}) {
   let calls = 0;
   const body = {};
   const scope = {
     launchAutofocusRef: { current: requested },
+    launchFocusHandledRef: { current: false },
+    isMobile: mobile,
+    window: { matchMedia: () => ({ matches: coarse }) },
     chatInputRef: { current: ready ? { focus() { calls++; } } : null },
     document: { body, activeElement: otherFocus ? {} : body, querySelector: () => modal ? {} : null },
   };
@@ -49,13 +52,22 @@ test("focuses once across Strict Mode effects and session switches", () => {
 test("waits until the composer ref is ready", () => {
   const c = setup({ ready: false });
   c.run();
-  assert.equal(c.scope.launchAutofocusRef.current, true);
+  assert.equal(c.scope.launchFocusHandledRef.current, false);
   c.scope.chatInputRef.current = { focus() {} };
   c.run();
-  assert.equal(c.scope.launchAutofocusRef.current, false);
+  assert.equal(c.scope.launchFocusHandledRef.current, true);
 });
 
-for (const options of [{ requested: false }, { modal: true }, { otherFocus: true }]) {
+test("desktop defaults to focus; the explicit URL opt-in also works on a coarse-pointer phone", () => {
+  for (const options of [{ requested: false }, { mobile: true, coarse: true }]) {
+    const c = setup(options);
+    c.run();
+    c.run();
+    assert.equal(c.count(), 1);
+  }
+});
+
+for (const options of [{ requested: false, mobile: true }, { requested: false, coarse: true }, { modal: true }, { otherFocus: true }]) {
   test(`does not steal focus: ${JSON.stringify(options)}`, () => {
     const c = setup(options);
     c.run();
