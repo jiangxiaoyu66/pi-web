@@ -23,6 +23,9 @@ import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDial
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { SystemPromptPanel } from "./SystemPromptPanel";
 import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
+import { SkillsOverviewPanel } from "./SkillsOverviewPanel";
+import type { SessionSkillRead } from "@/lib/session-skill-reads";
+import type { SessionSkillReadsState } from "@/hooks/useSessionSkillReads";
 import { AgentMiniStrip } from "./AgentMiniStrip";
 import { AgentSessionPanel } from "./AgentSessionPanel";
 import { DebugPanel, DebugPanelBoundary } from "./DebugPanel";
@@ -268,7 +271,7 @@ export function AppShell() {
   const handleSessionScrollPositionChange = useCallback((sessionId: string, position: ChatScrollPosition) => {
     sessionScrollPositionsRef.current.set(sessionId, position);
   }, []);
-  const [searchTarget, setSearchTarget] = useState<{ sessionId: string; entryId: string; blockIndex?: number } | null>(null);
+  const [searchTarget, setSearchTarget] = useState<{ sessionId: string; entryId: string; blockIndex?: number; loadEarlier?: boolean; toolCallId?: string } | null>(null);
   const handleSearchTargetHandled = useCallback((target: { sessionId: string; entryId: string }) => {
     setSearchTarget((current) => current === target ? null : current);
   }, []);
@@ -403,6 +406,12 @@ export function AppShell() {
     toolbarFeedRef.current?.changeLeaf(leafId);
   }, []);
 
+  const [skillReadsState, setSkillReadsState] = useState<SessionSkillReadsState | null>(null);
+  const handleSkillReadsChange = useCallback((state: SessionSkillReadsState) => setSkillReadsState(state), []);
+  const skillReads = skillReadsState && skillReadsState.sessionId === selectedSession?.id ? skillReadsState.reads : [];
+  const skillCount = new Set(skillReads.map((read) => read.filePath)).size;
+  const [skillTurn, setSkillTurn] = useState<{ sessionId: string; entryId: string } | null>(null);
+  const skillsButtonRef = useRef<HTMLButtonElement>(null);
   const systemBtnRef = useRef<HTMLButtonElement>(null);
 
   // The debug panel's reader of the chat's own state, read only by the open panel (DebugPanel),
@@ -439,7 +448,7 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "debug" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "skills" | "session" | "debug" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useEffect(() => {
@@ -459,13 +468,41 @@ export function AppShell() {
   }, [rightPanelFullWidth]);
 
   const toggleTopPanel = useCallback((
-    panel: "agents" | "branches" | "system" | "tools" | "session" | "debug",
+    panel: "agents" | "branches" | "system" | "tools" | "skills" | "session" | "debug",
     keepMobileToolbarOpen = false,
   ) => {
     if (isMobile) setSidebarOpen(false);
     setActiveTopPanel((cur) => cur === panel ? null : panel);
     if (isMobile && isNarrowMobile && keepMobileToolbarOpen) setMobileToolbarMoreOpen(true);
   }, [isMobile, isNarrowMobile]);
+
+  const openTurnSkills = useCallback((entryId: string) => {
+    if (!selectedSession) return;
+    setSkillTurn({ sessionId: selectedSession.id, entryId });
+    if (isMobile) setSidebarOpen(false);
+    setMobileToolbarMoreOpen(false);
+    setActiveTopPanel("skills");
+  }, [selectedSession, isMobile]);
+  const closeSkillsPanel = useCallback(() => {
+    setActiveTopPanel((panel) => panel === "skills" ? null : panel);
+    requestAnimationFrame(() => focusIfLost(document, skillsButtonRef.current));
+  }, []);
+  const jumpToSkillRead = useCallback((read: SessionSkillRead) => {
+    if (!selectedSession) return;
+    setActiveTopPanel(null);
+    setSearchTarget({ sessionId: selectedSession.id, entryId: read.entryId, toolCallId: read.toolCallId, loadEarlier: true });
+  }, [selectedSession]);
+  useEffect(() => {
+    if (activeTopPanel !== "skills") return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeSkillsPanel();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [activeTopPanel, closeSkillsPanel]);
 
   // The Debug button on screen (one of its three places at a time); Escape gives focus back to it.
   const debugButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -2239,6 +2276,28 @@ export function AppShell() {
           </svg>
           {!mobile && <span>{translate("tools.label")}</span>}
         </button>
+        <button type="button" ref={skillsButtonRef}
+          onClick={() => { setSkillTurn(null); toggleTopPanel("skills", mobile); }}
+          disabled={!showChat}
+          aria-label={translate("skillOverview.toolbar", { count: skillCount })}
+          title={translate("skillOverview.toolbar", { count: skillCount })}
+          aria-pressed={activeTopPanel === "skills"}
+          data-mobile-toolbar-action={mobile ? "skills" : undefined}
+          data-skills-toggle="true"
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+            width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined, height: "100%", padding: mobile ? 0 : "0 12px",
+            background: activeTopPanel === "skills" ? "var(--bg-selected)" : "none", border: "none",
+            borderTop: `2px solid ${activeTopPanel === "skills" ? "var(--accent)" : "transparent"}`,
+            borderRight: "1px solid var(--border)", color: activeTopPanel === "skills" ? "var(--text)" : "var(--text-muted)",
+            cursor: showChat ? "pointer" : "not-allowed", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0 }}>
+          <svg width={mobile ? 16 : 12} height={mobile ? 16 : 12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 5v16M3 3h5a4 4 0 0 1 4 2 4 4 0 0 1 4-2h5v16h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3Z" />
+          </svg>
+          {!mobile && <span>{translate("common.skills")}</span>}
+          <span style={{ fontSize: 10, fontVariantNumeric: "tabular-nums" }}>
+            {skillReadsState && skillReadsState.sessionId === selectedSession?.id && skillReadsState.error ? "!" : skillReadsState?.loading && skillReads.length === 0 ? "…" : skillCount}
+          </span>
+        </button>
       </div>
     );
   };
@@ -2710,6 +2769,17 @@ export function AppShell() {
                   translate={translate}
                 />
               )}
+              {activeTopPanel === "skills" && <>
+                {skillReadsState && skillReadsState.sessionId === selectedSession?.id && skillReadsState.error && (
+                  <div role="alert" style={{ padding: "8px 12px", fontSize: 12, background: "var(--bg-panel)", color: "var(--text-muted)" }}>
+                    {translate("skillOverview.readsFailed")} <button type="button" onClick={skillReadsState.retry}>{translate("skillOverview.retry")}</button>
+                  </div>
+                )}
+                <SkillsOverviewPanel cwd={selectedSession?.cwd ?? effectiveNewSessionCwd ?? ""}
+                  reads={skillReads}
+                  turnEntryId={skillTurn && skillTurn.sessionId === selectedSession?.id ? skillTurn.entryId : undefined}
+                  onShowSession={() => setSkillTurn(null)} onJumpToRead={jumpToSkillRead} onClose={closeSkillsPanel} />
+              </>}
               {activeTopPanel === "session" && (
                 <div className="session-info-popover" style={{
                   background: "var(--bg-panel)",
@@ -2960,6 +3030,8 @@ export function AppShell() {
               onComposerReady={handleComposerReady}
               onToolbarFeed={handleToolbarFeed}
               onLongLivedUiFeed={setLongLivedUiFeed}
+              onSkillReadsChange={handleSkillReadsChange}
+              onOpenTurnSkills={openTurnSkills}
               onSessionStatsPanelOpen={openSessionStatsPanel}
               onOpenSettings={openSettingsSection}
               onOpenFile={handleOpenLinkedFile}

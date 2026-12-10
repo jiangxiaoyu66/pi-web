@@ -979,7 +979,7 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} />;
+    return <div data-tool-call-id={tc.toolCallId} data-search-target={searchTarget || undefined}><ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} /></div>;
   }
   return null;
 }

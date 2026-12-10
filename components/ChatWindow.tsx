@@ -55,6 +55,7 @@ import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
 import { useI18n } from "@/hooks/useI18n";
+import { useSessionSkillReads, type SessionSkillReadsState } from "@/hooks/useSessionSkillReads";
 import { phaseLabel } from "@/lib/chat-phase-label";
 import { useAgentSession, type AgentEndInfo, type NewSessionChoices } from "@/hooks/useAgentSession";
 import { useTranscriptScroll, type TranscriptScroll } from "@/hooks/useTranscriptScroll";
@@ -91,7 +92,7 @@ import { useWebCards } from "@/hooks/useWebCards";
 
 interface Props {
   session: SessionInfo | null;
-  searchTarget?: { sessionId: string; entryId: string; blockIndex?: number } | null;
+  searchTarget?: { sessionId: string; entryId: string; blockIndex?: number; loadEarlier?: boolean; toolCallId?: string } | null;
   onSearchTargetHandled?: (target: { sessionId: string; entryId: string }) => void;
   initialScrollPosition?: ChatScrollPosition | null;
   onScrollPositionChange?: (sessionId: string, position: ChatScrollPosition) => void;
@@ -120,6 +121,8 @@ interface Props {
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
+  onSkillReadsChange?: (state: SessionSkillReadsState) => void;
+  onOpenTurnSkills?: (turnEntryId: string) => void;
   onSystemInfoLoaderChange?: (loader: (() => Promise<void>) | null) => void;
   /** Registers the debug panel's read-only reader of this chat's stream and lease. */
   onDebugSnapshotReaderChange?: (reader: (() => DebugClientSession) | null) => void;
@@ -255,7 +258,7 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, skillsAction, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; skillsAction?: ReactNode; children: ReactNode; t: Translate }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
@@ -271,6 +274,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
 
   return (
     <div style={{ marginBottom: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
       <button
         type="button"
         aria-expanded={expanded || reveal}
@@ -282,6 +286,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
           gap: 8,
           width: "auto",
           maxWidth: "100%",
+          minWidth: 0,
           minHeight: 24,
           padding: "2px 0",
           border: "none",
@@ -301,6 +306,8 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
           {cacheMissText && <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{` · ${cacheMissText}`}</span>}
         </span>
       </button>
+      {skillsAction}
+      </div>
       {(expanded || reveal) && (
         <div style={{ marginTop: 8 }}>
           {children}
@@ -310,7 +317,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
   );
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onSkillReadsChange, onOpenTurnSkills, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -403,6 +410,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     agentRunningRef,
     deferInitialScroll: Boolean(pendingScrollRestore),
   });
+  const skillReadsState = useSessionSkillReads(session?.id ?? sessionIdRef.current, agentRunning ? null : activeLeafId, messages, !loading && Boolean(onSkillReadsChange || onOpenTurnSkills), agentRunning);
+  const { sessionId: skillSessionId, reads: skillReads, loading: skillReadsLoading, error: skillReadsError, retry: retrySkillReads } = skillReadsState;
+  useEffect(() => {
+    onSkillReadsChange?.({ sessionId: skillSessionId, reads: skillReads, loading: skillReadsLoading, error: skillReadsError, retry: retrySkillReads });
+  }, [onSkillReadsChange, skillSessionId, skillReads, skillReadsLoading, skillReadsError, retrySkillReads]);
   const {
     scrollContainerRef, lastUserMsgRef, showScrollToBottom, promptAnchorActive,
     scrollToBottom, scrollToLatest, scrollToMessage, scrollUserMsgToTop,
@@ -534,9 +546,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const [pendingSearchScroll, setPendingSearchScroll] = useState<Props["searchTarget"]>(null);
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
-    ? (pendingSearchScroll?.blockIndex === undefined
-      ? searchMessage.content.find((block) => block.type === "text")
-      : searchMessage.content[pendingSearchScroll.blockIndex])
+    ? (pendingSearchScroll?.toolCallId
+      ? searchMessage.content.find((block) => block.type === "toolCall" && block.toolCallId === pendingSearchScroll.toolCallId)
+      : pendingSearchScroll?.blockIndex === undefined
+        ? searchMessage.content.find((block) => block.type === "text")
+        : searchMessage.content[pendingSearchScroll.blockIndex])
     : undefined;
   const searchHistoryRef = useRef({ entryIds, historyCursor, hasEarlierMessages });
   searchHistoryRef.current = { entryIds, historyCursor, hasEarlierMessages };
@@ -662,10 +676,20 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         loadingOlderRef.current = true;
         const container = scrollContainerRef.current;
         if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-        // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
-        const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { tail: 200, signal: controller.signal });
-        loadingOlderRef.current = false;
-        found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+        // Ordinary search keeps its one-page budget. Skill links can point
+        // to any earlier turn in the complete branch statistics.
+        let before = history.historyCursor;
+        try {
+          do {
+            const context = await loadOlderPage(searchTarget.sessionId, before, { tail: 200, signal: controller.signal });
+            if (controller.signal.aborted) return;
+            found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+            if (found || !searchTarget.loadEarlier || !context?.hasMore || !context.oldestEntryId || context.oldestEntryId === before) break;
+            before = context.oldestEntryId;
+          } while (!controller.signal.aborted);
+        } finally {
+          loadingOlderRef.current = false;
+        }
       }
       if (controller.signal.aborted) return;
       if (found) {
@@ -1218,12 +1242,26 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 let endIdx = idx + 1;
                 while (endIdx < messages.length && !turnAnchors[endIdx]) endIdx += 1;
 
+                const turnEntryId = hasAnchor ? entryIds[userIdx] : undefined;
+                const turnEntries = new Set(entryIds.slice(groupStartIdx, endIdx));
+                const turnReads = skillReads.filter((read) => (turnEntryId && read.turnEntryId === turnEntryId) || turnEntries.has(read.entryId));
+                const skillCount = new Set(turnReads.map((read) => read.filePath)).size;
+                const skillTurnEntryId = turnEntryId || turnReads[0]?.turnEntryId;
+                const skillsAction = skillCount > 0 && skillTurnEntryId && onOpenTurnSkills ? (
+                  <button key={`skills-${messageKeys[groupStartIdx]}`} type="button" data-turn-skills={skillTurnEntryId}
+                    onClick={() => onOpenTurnSkills(skillTurnEntryId)}
+                    title={t("skillOverview.turnReads", { count: turnReads.length })}
+                    style={{ border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", padding: "2px 0", fontSize: 12, flexShrink: 0 }}>
+                    {t("skillOverview.turnCount", { count: skillCount })}
+                  </button>
+                ) : null;
                 const finalAssistantIdx = findFinalAssistantIndex(messages, userIdx, endIdx);
 
                 if (finalAssistantIdx === -1) {
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
                   }
+                  if (skillsAction) rendered.push(skillsAction);
                   idx = endIdx;
                   continue;
                 }
@@ -1233,6 +1271,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
                   }
+                  if (skillsAction) rendered.push(skillsAction);
                   idx = endIdx;
                   continue;
                 }
@@ -1303,7 +1342,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                           would otherwise stay open once its answer shows up, e.g. when
                           switching between an answered and an unanswered leaf of the same
                           turn. Manual toggles survive every other re-render. */}
-                      <ProcessDetailsGroup key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
+                      <ProcessDetailsGroup key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} skillsAction={skillsAction} t={t}>
                         {processViews}
                       </ProcessDetailsGroup>
                     </div>,
