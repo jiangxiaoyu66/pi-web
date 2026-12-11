@@ -3,7 +3,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import Image from "next/image";
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type {
   AgentMessage,
   AssistantContentBlock,
@@ -89,6 +89,7 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
 import { useWebCards } from "@/hooks/useWebCards";
+import { useResizablePanel } from "@/hooks/useResizablePanel";
 
 interface Props {
   session: SessionInfo | null;
@@ -2202,6 +2203,48 @@ function ExtensionCustomPanel({
   const { t } = useI18n();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const panelWidthRef = useRef(920);
+  const getMaxPanelWidth = useCallback(() => (overlayRef.current?.clientWidth ?? window.innerWidth) - 40, []);
+  const panelResizer = useResizablePanel({
+    ariaLabel: t("layout.resizeExtensionPanel"),
+    cssVariable: "--extension-panel-width",
+    defaultWidth: 920,
+    minWidth: 320,
+    maxWidth: 1600,
+    getMaxWidth: getMaxPanelWidth,
+    growthDirection: "right",
+    persistClamp: false,
+    resizeFromCenter: true,
+    storageKey: "pi-web.extension-panel-width",
+    widthRef: panelWidthRef,
+  });
+  const panelHeightRef = useRef(760);
+  const getMaxPanelHeight = useCallback(() => (overlayRef.current?.clientHeight ?? window.innerHeight) - 40, []);
+  const heightResizer = useResizablePanel({
+    ariaLabel: t("layout.resizeExtensionHeight"),
+    axis: "vertical",
+    cssVariable: "--extension-panel-height",
+    defaultWidth: 760,
+    minWidth: 240,
+    maxWidth: 1600,
+    getMaxWidth: getMaxPanelHeight,
+    growthDirection: "down",
+    persistClamp: false,
+    resizeFromCenter: true,
+    storageKey: "pi-web.extension-panel-height",
+    widthRef: panelHeightRef,
+  });
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    const observer = new ResizeObserver(() => {
+      panelResizer.reclampWidth();
+      heightResizer.reclampWidth();
+    });
+    observer.observe(overlay);
+    return () => observer.disconnect();
+  }, [panelResizer.reclampWidth, heightResizer.reclampWidth]);
   const displayLines = normalizeCustomPanelLines(request.lines);
   const summary = displayLines.map(stripAnsi).find((line) => line.trim())?.trim();
   // A phone's soft keyboard has no arrows or Esc, which most panels navigate with.
@@ -2219,6 +2262,7 @@ function ExtensionCustomPanel({
 
   return (
     <div
+      ref={overlayRef}
       style={{
         position: "absolute",
         inset: 0,
@@ -2270,6 +2314,10 @@ function ExtensionCustomPanel({
         </button>
       ) : (
       <div
+        ref={(node) => {
+          panelResizer.panelRef.current = node;
+          heightResizer.panelRef.current = node;
+        }}
         role="dialog"
         className="extension-custom-panel motion-open-dialog"
         onClick={(event) => {
@@ -2280,27 +2328,53 @@ function ExtensionCustomPanel({
           position: "relative",
           // The extension already wrapped its lines to the width it asked for; show them
           // whole when that is wider than the usual 920px instead of scrolling sideways.
-          // A card lays itself out in the usual width.
-          width: card ? "min(920px, 100%)" : "max-content",
-          minWidth: "min(920px, 100%)",
+          // Web cards use the host's saved width; TUI lines keep their natural layout.
+          "--extension-panel-width": `${panelResizer.width}px`,
+          "--extension-panel-height": `${heightResizer.width}px`,
+          width: card ? "min(var(--extension-panel-width), 100%)" : "max-content",
+          minWidth: card ? 0 : "min(920px, 100%)",
           maxWidth: "100%",
-          maxHeight: "min(760px, 100%)",
-          height: card ? "min(760px, 100%)" : undefined,
+          maxHeight: card ? "100%" : "min(760px, 100%)",
+          height: card ? "min(var(--extension-panel-height), 100%)" : undefined,
           display: "flex",
           flexDirection: "column",
           border: "1px solid var(--border)",
           borderRadius: 8,
           background: "var(--bg)",
           boxShadow: "0 20px 60px rgba(0,0,0,0.28)",
-          overflow: "hidden",
+          overflow: card ? "visible" : "hidden",
           outline: "none",
-        }}
+        } as CSSProperties}
       >
+        {card && <div
+          {...panelResizer.separatorProps}
+          className="extension-panel-resizer"
+          title={t("layout.resizeHint")}
+        />}
+        {card && <div
+          {...heightResizer.separatorProps}
+          className="extension-panel-resizer extension-panel-resizer--height"
+          title={t("sidebar.resizeFilesHint")}
+        />}
         {!card && <CustomUiKeyInput ref={inputRef} onData={sendTyped} />}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", borderBottom: "1px solid var(--border)" }}>
           <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 650, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={summary}>{card ? summary || t("chat.extensionPanel") : t("chat.extensionPanel")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
             <ExtensionWaitingCount count={waitingCount} />
+            {card && (!panelResizer.isDefaultWidth || !heightResizer.isDefaultWidth) && <button
+              type="button"
+              className="extension-panel-reset"
+              title={t("layout.resetExtensionSize")}
+              aria-label={t("layout.resetExtensionSize")}
+              onClick={() => {
+                panelResizer.resetWidth();
+                heightResizer.resetWidth();
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 6a5 5 0 1 1-.2 3M3 2.5V6h3.5" />
+              </svg>
+            </button>}
             <button
               type="button"
               onClick={() => setCollapsed(true)}
@@ -2351,7 +2425,7 @@ function ExtensionCustomPanel({
           </div>
         </div>
         {card ? (
-          <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0, overflow: "hidden", borderRadius: "0 0 7px 7px", pointerEvents: panelResizer.isResizing || heightResizer.isResizing ? "none" : undefined }}>
             <PluginUiCard
               fill
               sessionId={card.sessionId}

@@ -37,7 +37,7 @@ globalThis.document = emitter({ body: { style: { cursor: "", userSelect: "" } } 
 // One panel at a time: the previous test's stops listening to the window.
 let mounted = null;
 
-function mount({ storedHeight, persistClamp, room }) {
+function mount({ storedHeight, persistClamp, room, resizeFromCenter = false, axis = "vertical" }) {
   mounted?.unmount();
   stored.clear();
   if (storedHeight !== undefined) stored.set(KEY, String(storedHeight));
@@ -45,7 +45,7 @@ function mount({ storedHeight, persistClamp, room }) {
   const widthRef = { current: 0 };
   const view = renderHook(() => useResizablePanel({
     ariaLabel: "Resize",
-    axis: "vertical",
+    axis,
     cssVariable: "--test-height",
     defaultWidth: 240,
     getMaxWidth: () => space.room,
@@ -53,6 +53,7 @@ function mount({ storedHeight, persistClamp, room }) {
     maxWidth: 800,
     minWidth: 120,
     persistClamp,
+    resizeFromCenter,
     storageKey: KEY,
     widthRef,
   }));
@@ -146,6 +147,93 @@ test("without persistClamp a drag saves where it ends, and a resize during it le
   assert.equal(panel.shown(), 320);
   assert.equal(panel.saved(), "320");
   assert.equal(document.body.style.cursor, "");
+});
+
+test("centered horizontal resizing follows the right edge and persists for the next panel", () => {
+  const panel = mount({ persistClamp: false, room: 800, axis: "horizontal", resizeFromCenter: true });
+  const props = () => panel.view.result.separatorProps;
+  props().onPointerDown(pointer(0, { clientX: 100 }));
+  panel.view.flush();
+  props().onPointerMove(pointer(0, { clientX: 180 }));
+  props().onPointerUp(pointer(0, { clientX: 180 }));
+  panel.view.flush();
+  assert.equal(panel.shown(), 400, "an 80px edge movement grows the centered width by 160px");
+  assert.equal(panel.saved(), "400");
+  assert.equal(document.body.style.cursor, "");
+  assert.equal(document.body.style.userSelect, "");
+  panel.resize(300);
+  assert.equal(panel.shown(), 300);
+  assert.equal(panel.saved(), "400");
+  panel.resize(800);
+  assert.equal(panel.shown(), 400);
+  const next = mount({ storedHeight: panel.saved(), persistClamp: false, room: 800, axis: "horizontal", resizeFromCenter: true });
+  assert.equal(next.shown(), 400);
+  next.key("ArrowLeft");
+  assert.equal(next.shown(), 388);
+  next.key("Enter");
+  assert.equal(next.shown(), 240);
+});
+
+test("centered drags clamp to available room and clean up when cancelled or unmounted", () => {
+  const panel = mount({ persistClamp: false, room: 500, axis: "horizontal", resizeFromCenter: true });
+  const props = () => panel.view.result.separatorProps;
+  props().onPointerDown(pointer(0, { clientX: 100 }));
+  panel.view.flush();
+  props().onPointerMove(pointer(0, { clientX: 500 }));
+  props().onPointerCancel(pointer(0, { clientX: 500 }));
+  panel.view.flush();
+  assert.equal(panel.shown(), 500);
+  assert.equal(panel.saved(), "500");
+  props().onPointerDown(pointer(0, { clientX: 100 }));
+  panel.view.flush();
+  props().onPointerMove(pointer(0, { clientX: -500 }));
+  props().onPointerUp(pointer(0, { clientX: -500 }));
+  panel.view.flush();
+  assert.equal(panel.shown(), 120);
+  props().onPointerDown(pointer(0));
+  panel.view.flush();
+  assert.equal(document.body.style.cursor, "col-resize");
+  panel.view.unmount();
+  assert.equal(document.body.style.cursor, "");
+  assert.equal(document.body.style.userSelect, "");
+});
+
+test("default detection uses preferred size rather than the viewport clamp, including same-size resets", () => {
+  const original = mount({ persistClamp: false, room: 150 });
+  assert.equal(original.shown(), 150);
+  assert.equal(original.view.result.isDefaultWidth, true);
+  const custom = mount({ storedHeight: 400, persistClamp: false, room: 150 });
+  assert.equal(custom.shown(), 150);
+  assert.equal(custom.view.result.isDefaultWidth, false);
+  custom.view.result.resetWidth();
+  custom.view.flush();
+  assert.equal(custom.shown(), 150, "reset can leave the clamped visual size unchanged");
+  assert.equal(custom.saved(), "240");
+  assert.equal(custom.view.result.isDefaultWidth, true, "reset visibility must still update");
+  custom.resize(600);
+  assert.equal(custom.shown(), 240);
+  assert.equal(custom.view.result.isDefaultWidth, true);
+});
+
+test("centered height drags are remembered across mounts and reset to the default", () => {
+  const panel = mount({ persistClamp: false, room: 600, resizeFromCenter: true });
+  const props = () => panel.view.result.separatorProps;
+  props().onPointerDown(pointer(100));
+  panel.view.flush();
+  props().onPointerMove(pointer(160));
+  props().onPointerUp(pointer(160));
+  panel.view.flush();
+  assert.equal(panel.shown(), 360);
+  assert.equal(panel.saved(), "360");
+  assert.equal(panel.view.result.isDefaultWidth, false);
+  const next = mount({ storedHeight: panel.saved(), persistClamp: false, room: 600, resizeFromCenter: true });
+  assert.equal(next.shown(), 360);
+  assert.equal(next.view.result.isDefaultWidth, false);
+  next.view.result.resetWidth();
+  next.view.flush();
+  assert.equal(next.shown(), 240);
+  assert.equal(next.saved(), "240");
+  assert.equal(next.view.result.isDefaultWidth, true);
 });
 
 test("without persistClamp a click on the separator saves nothing", () => {

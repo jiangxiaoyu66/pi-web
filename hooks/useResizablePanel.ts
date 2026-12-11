@@ -36,6 +36,8 @@ interface UseResizablePanelOptions {
    * it shows less without saving that, and the panel grows back with the window.
    */
   persistClamp?: boolean;
+  /** Both edges move when a centered panel grows, so its width changes by twice the pointer delta. */
+  resizeFromCenter?: boolean;
   storageKey: string;
   widthRef: MutableRefObject<number>;
 }
@@ -76,6 +78,7 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     maxWidth,
     minWidth,
     persistClamp = true,
+    resizeFromCenter = false,
     storageKey,
     widthRef,
   } = options;
@@ -86,6 +89,7 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
   const preferredRef = useRef(defaultWidth);
   const [width, setWidth] = useState(defaultWidth);
   const [isResizing, setIsResizing] = useState(false);
+  const [isDefaultWidth, setIsDefaultWidth] = useState(true);
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
 
@@ -120,8 +124,10 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     } else if (persist && (changed || forcePersist)) {
       writeStoredWidth(storageKey, nextWidth);
     }
+    const defaultSize = clampPanelWidth(getDefaultWidth?.() ?? defaultWidth, minWidth, maxWidth);
+    setIsDefaultWidth((persistClamp ? nextWidth : preferredRef.current) === defaultSize);
     return nextWidth;
-  }, [applyLiveWidth, clampWidth, maxWidth, minWidth, persistClamp, storageKey, widthRef]);
+  }, [applyLiveWidth, clampWidth, defaultWidth, getDefaultWidth, maxWidth, minWidth, persistClamp, storageKey, widthRef]);
 
   // Fits the panel to the window again: as it is now, or the user's size
   // (a drag under way keeps the size under the pointer).
@@ -188,11 +194,11 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
 
     const direction = growthDirection === "right" || growthDirection === "down" ? 1 : -1;
     const position = axis === "vertical" ? event.clientY : event.clientX;
-    const nextWidth = clampWidth(drag.startWidth + ((position - drag.startPosition) * direction));
+    const nextWidth = clampWidth(drag.startWidth + ((position - drag.startPosition) * direction * (resizeFromCenter ? 2 : 1)));
     applyLiveWidth(nextWidth);
     event.currentTarget.setAttribute("aria-valuenow", String(nextWidth));
     event.currentTarget.setAttribute("aria-valuetext", `${nextWidth} px`);
-  }, [applyLiveWidth, axis, clampWidth, finishResize, growthDirection]);
+  }, [applyLiveWidth, axis, clampWidth, finishResize, growthDirection, resizeFromCenter]);
 
   const onPointerUp = useCallback((event: PointerEvent<HTMLDivElement>) => {
     finishResize(event.pointerId);
@@ -298,6 +304,7 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
 
   return {
     isResizing,
+    isDefaultWidth,
     panelRef,
     reclampWidth,
     resetWidth,

@@ -164,13 +164,15 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inlin
           })}
         </div>
         <footer>
-          <button type="button" disabled={submitted} onClick={onCancel}>取消</button>
           {mode === "wizard" && form.questions.length > 0 && <div className="actions">
             <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)}>上一题</button>
             <span>{step + 1} / {form.questions.length}</span>
             <button type="button" disabled={step === form.questions.length - 1} onClick={() => setStep(step + 1)}>下一题</button>
           </div>}
-          <button className="submit" type="button" disabled={submitted} onClick={submit}>{submitted ? "提交中…" : "提交答案"}</button>
+          <div className="actions footer-actions">
+            <button type="button" disabled={submitted} onClick={onCancel}>取消</button>
+            <button className="submit" type="button" disabled={submitted} onClick={submit}>{submitted ? "提交中…" : "提交答案"}</button>
+          </div>
         </footer>
       </div>}
       <style>{`
@@ -224,7 +226,8 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inlin
         button:disabled { background: var(--bg-panel); border-color: var(--border); color: var(--text-muted); cursor: default; }
         button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         footer { border-top: 1px solid var(--border); }
-        button.submit { margin-left: auto; border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
+        .footer-actions { margin-left: auto; }
+        button.submit { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
         button.submit:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
         button.submit:disabled { border-color: var(--border); background: var(--bg-panel); color: var(--text-muted); }
         .error { color: var(--text); border-left: 3px solid var(--accent); padding: 8px; background: var(--bg-selected); }

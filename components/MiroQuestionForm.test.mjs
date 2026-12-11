@@ -72,6 +72,20 @@ test("header uses two compact icon controls; cancellation is in the footer and c
   assert.match(text, /\.header-actions \.icon-button \{[^}]*width: 28px; height: 28px/);
 });
 
+test("cancel and submit share a right-aligned action group while wizard navigation stays before it", () => {
+  const groups = footer.children.filter(ts.isJsxElement);
+  const actions = groups.find(node => node.openingElement.attributes.properties.some(attr => ts.isJsxAttribute(attr) && attr.name.getText(source) === "className" && attr.initializer?.text === "actions footer-actions"));
+  assert.ok(actions);
+  const buttons = actions.children.filter(node => ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "button");
+  assert.equal(buttons.length, 2);
+  assert.match(buttons[0].getText(source), /onClick=\{onCancel\}>取消/);
+  assert.match(buttons[1].getText(source), /className="submit"/);
+  assert.equal(groups.length, 1, "the cancel button must not remain outside its action group");
+  assert.ok(footer.getText(source).indexOf('mode === "wizard"') < footer.getText(source).indexOf('className="actions footer-actions"'));
+  assert.match(text, /\.footer-actions \{ margin-left: auto; \}/);
+  assert.doesNotMatch(text, /button\.submit \{[^}]*margin-left: auto/);
+});
+
 function answersFor(form, drafts) {
   const code = ts.transpileModule(`(${answerFunction.getText(source)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Script(code).runInNewContext({ form, drafts });
