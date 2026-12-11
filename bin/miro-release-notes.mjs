@@ -73,11 +73,14 @@ export function generateReleaseNotes({ cwd = process.cwd(), repo, tag, releases 
     : previous === head
       ? `同一提交重新打包：[${head}](${baseUrl}/commit/${head})`
       : `首次发布（无 miro-latest 基线）：[提交记录](${baseUrl}/commits/${head})`;
+  const archive = git("ls-tree", "HEAD", "--", "docs/miro-release-history.md")
+    ? `\n## 历史打包说明\n\n[查看历史构建及对应更新](${baseUrl}/blob/${head}/docs/miro-release-history.md)\n`
+    : "";
   return {
     version,
     shortSha: git("rev-parse", "--short", "HEAD"),
     releaseExists: releases.some((release) => release.tag_name === tag),
-    notes: `${description}\n\n## 构建信息\n\n- **Version**: \`${version}\`\n- **Commit**: \`${head}\`\n\n## 安装 / 更新（macOS）\n\n\`\`\`bash\n~/.local/libexec/pi-web-install-release.sh ${tag}\n\`\`\`\n\n## 提交记录\n\n${history}\n`,
+    notes: `${description}\n\n## 构建信息\n\n- **Version**: \`${version}\`\n- **Commit**: \`${head}\`\n\n## 安装 / 更新（macOS）\n\n\`\`\`bash\n~/.local/libexec/pi-web-install-release.sh ${tag}\n\`\`\`\n\n## 提交记录\n\n${history}\n${archive}`,
   };
 }
 

@@ -45,6 +45,13 @@ test("first release preserves maintained Chinese text and adds dynamic build/ins
   assert.equal(result.releaseExists, false);
 });
 
+test("releases link the committed historical build notes so a rolling overwrite keeps them discoverable", (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.cwd, "docs/miro-release-history.md"), "# 历史打包说明\n\n- 补录上一次构建。\n");
+  const head = f.commit("补录历史");
+  assert.ok(f.generate().notes.includes(`/blob/${head}/docs/miro-release-history.md`));
+});
+
 test("changed description compares against original Release body, not rolling tag ref", (t) => {
   const f = fixture(t);
   writeFileSync(join(f.cwd, notesPath), description.replace("修复问卷提交后未关闭的问题", "增加提交失败时的错误说明"));
