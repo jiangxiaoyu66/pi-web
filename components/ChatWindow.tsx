@@ -118,6 +118,8 @@ interface Props {
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
   /** The main composer has mounted after its history finished loading. */
   onComposerReady?: () => void;
+  /** Initial history has settled, including a failed read. */
+  onHistoryReady?: (sessionId: string) => void;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
@@ -317,7 +319,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
   );
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onSkillReadsChange, onOpenTurnSkills, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onHistoryReady, onSkillReadsChange, onOpenTurnSkills, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -458,6 +460,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     onLongLivedUiFeed(longLivedUiFeed);
     return () => onLongLivedUiFeed(null);
   }, [panel, longLivedUiFeed, onLongLivedUiFeed]);
+  useEffect(() => {
+    if (!loading && session?.id) onHistoryReady?.(session.id);
+  }, [loading, session?.id, onHistoryReady]);
   const extensionUiWaiting = Boolean(extensionDialog || extensionCustomUi || webCardWaits.size > 0);
   useEffect(() => {
     if (!panel && !loading && !error && !extensionUiWaiting) {

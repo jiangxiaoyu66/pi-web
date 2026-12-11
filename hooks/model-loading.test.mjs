@@ -11,7 +11,7 @@ const { useSessionModels } = await jiti.import("../useSessionModels.ts");
 // useSessionModels' MODELS_RETRY_DELAYS_MS.
 const RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
-async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } = {}) {
+async function setup(t, fetchImpl, { initialChoices = null, sessionId = null, deferInitialRead = false } = {}) {
   const savedFetch = globalThis.fetch;
   mock.timers.enable({ apis: ["setTimeout"] });
   let attempts = 0;
@@ -23,6 +23,7 @@ async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } =
     context: undefined,
     initialChoices,
     modelsRefreshKey: 0,
+    deferInitialRead,
     onNewSessionChoicesChange: undefined,
     addNotice() {},
     sessionIdRef: { current: sessionId },
@@ -48,7 +49,8 @@ async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } =
   // A new modelsRefreshKey: the load under way is cancelled and another starts.
   const refresh = () => { props = { ...props, modelsRefreshKey: props.modelsRefreshKey + 1 }; hook.rerender(props); };
   await step();
-  return { hook, step, tick, refresh, teardown, attempts: () => attempts, result: () => hook.result };
+  const setDeferred = (deferred) => { props = { ...props, deferInitialRead: deferred }; hook.rerender(props); };
+  return { hook, step, tick, refresh, setDeferred, teardown, attempts: () => attempts, result: () => hook.result };
 }
 
 /** Waits out each retry delay: no attempt a moment before it ends, the next one once it has. */
@@ -66,6 +68,29 @@ async function retries(state, delays, check) {
 /** A load that never answers: it ends once its request is cancelled. */
 const unanswered = (_url, { signal }) => new Promise((_resolve, reject) => {
   signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+});
+
+test("automatic model reads wait for history readiness and cancel when deferred again", async (t) => {
+  const signals = [];
+  const state = await setup(t, async (_url, { signal }) => {
+    signals.push(signal);
+    return Response.json({ models: {}, modelList: [] });
+  }, { deferInitialRead: true });
+  assert.equal(state.attempts(), 0);
+  state.refresh();
+  await state.tick(60_000);
+  assert.equal(state.attempts(), 0, "neither refresh nor retries bypass the history gate");
+  state.setDeferred(false);
+  await state.step();
+  assert.equal(state.attempts(), 1);
+  state.setDeferred(true);
+  assert.equal(signals[0].aborted, true);
+  await state.tick(60_000);
+  assert.equal(state.attempts(), 1);
+  state.setDeferred(false);
+  await state.step();
+  assert.equal(state.attempts(), 2);
+  assert.equal(signals[1].aborted, false);
 });
 
 test("model-load failures stay visible through bounded retries and clear on recovery", async (t) => {

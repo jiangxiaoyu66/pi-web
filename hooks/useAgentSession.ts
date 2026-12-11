@@ -443,6 +443,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
   const draftKeyAliasesRef = useRef(new Map<string, string>());
   const sessionHookMountedRef = useRef(true);
+  // Cancel page-only reads when this view leaves; never abort agent commands or runs.
+  const sessionReadControllerRef = useRef<AbortController | null>(null);
+  const sessionReadSignal = useCallback(() => {
+    sessionReadControllerRef.current ??= new AbortController();
+    return sessionReadControllerRef.current.signal;
+  }, []);
+  const fetchSessionRead = useCallback((url: string) => fetch(url, { signal: sessionReadSignal() }), [sessionReadSignal]);
   // Set once loadSession exists below: a model switch reloads the session.
   const loadSessionRef = useRef<(sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>>(async () => false);
   const {
@@ -461,6 +468,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       : undefined,
     initialChoices,
     modelsRefreshKey,
+    deferInitialRead: Boolean(session && loading),
     onNewSessionChoicesChange: opts.onNewSessionChoicesChange,
     addNotice,
     sessionIdRef,
@@ -502,7 +510,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // What the end of a left session's stream grace finds (useSessionEventStream):
   // a run under way shows here and keeps the stream; a compaction checks again.
   const checkGraceEnd = async (sid: string, isCurrent: () => boolean): Promise<EventStreamGraceCheck> => {
-    const res = await fetch(agentStatusUrl(sid));
+    const res = await fetchSessionRead(agentStatusUrl(sid));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
     if (!isCurrent()) return "keep";
@@ -650,18 +658,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const runId = promptRunIdRef.current;
     const requestId = ++contextUsageRequestIdRef.current;
     try {
-      const res = await fetch(agentStatusUrl(sid));
+      const res = await fetchSessionRead(agentStatusUrl(sid));
       if (!res.ok) return;
       const data = await res.json() as { state?: AgentStateResponse };
       applyLiveUsage(data.state, sid, runId, requestId);
     } catch {
       // A later message or the running-state poll retries the usage read.
     }
-  }, [applyLiveUsage]);
+  }, [applyLiveUsage, fetchSessionRead]);
 
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; prefetchedRead?: Promise<Response | undefined> }) => {
     // Single-flight: concurrent reads for the same session (mount + SSE settle +
     // reconcile) share one request unless the caller forces a fresh read.
+    const signal = sessionReadSignal();
+    if (signal.aborted || !sessionHookMountedRef.current) return { status: "stale" } as SessionLoad;
     const flightKey = options?.force ? `force:${sid}` : sid;
     const inflight = options?.force ? undefined : loadFlightsRef.current.get(flightKey);
     if (inflight) return inflight;
@@ -673,7 +683,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const afterRun = !agentRunningRef.current;
     try {
       if (showLoading) setLoading(true);
-      const res = (await options?.prefetchedRead) ?? await fetch(sessionViewReadUrl(sid, options?.force));
+      const prefetched = await options?.prefetchedRead;
+      signal.throwIfAborted();
+      const res = prefetched ?? await fetch(sessionViewReadUrl(sid, options?.force), { signal });
+      signal.throwIfAborted();
       if (res.status === 404) {
         if (showLoading) {
           setData(null);
@@ -691,7 +704,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as SessionData;
-      if (sessionIdRef.current !== sid) return { status: "stale" };
+      if (signal.aborted || !sessionHookMountedRef.current || sessionIdRef.current !== sid) return { status: "stale" };
       if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
         lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
       }
@@ -776,10 +789,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       try {
         const runId = promptRunIdRef.current;
         const usageRequestId = ++contextUsageRequestIdRef.current;
-        const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
+        signal.throwIfAborted();
+        const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`, { signal });
         if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
         const agentState = await stateRes.json() as LoadedAgentState;
-        if (sessionIdRef.current !== sid) return { status: "stale" };
+        if (signal.aborted || !sessionHookMountedRef.current || sessionIdRef.current !== sid) return { status: "stale" };
 
         const liveState = agentState.state;
         syncLiveModel(liveState);
@@ -794,14 +808,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         return { status: "loaded", agentState };
       } catch (e) {
+        if (signal.aborted) return { status: "stale" };
         console.error("Failed to load agent state:", e);
         return { status: "loaded", agentState: null };
       }
     } catch (e) {
+      if (signal.aborted) return { status: "stale" };
       setError(String(e));
       return { status: "error" };
     } finally {
-      if (showLoading && !messagesLoaded) setLoading(false);
+      if (!signal.aborted && showLoading && !messagesLoaded) setLoading(false);
     }
     })();
     loadFlightsRef.current.set(flightKey, flight);
@@ -809,7 +825,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return flight;
-  }, [applyExtensionDisplays, applyLiveUsage, applySessionRead, closeEvents, maintainEventsConnected, setToolPresetState, syncLiveModel]);
+  }, [applyExtensionDisplays, applyLiveUsage, applySessionRead, closeEvents, maintainEventsConnected, sessionReadSignal, setToolPresetState, syncLiveModel]);
   loadSessionRef.current = loadSession;
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
@@ -1210,12 +1226,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     await delay(PROMPT_SETTLE_INITIAL_DELAY_MS);
     const startedAt = Date.now();
 
-    while (agentRunningRef.current && Date.now() - startedAt < PROMPT_SETTLE_MAX_MS) {
+    while (sessionHookMountedRef.current && sessionIdRef.current === sid && agentRunningRef.current && Date.now() - startedAt < PROMPT_SETTLE_MAX_MS) {
       if (runId !== undefined && promptRunIdRef.current !== runId) return;
       try {
-        const res = await fetch(agentStatusUrl(sid));
+        const res = await fetchSessionRead(agentStatusUrl(sid));
         if (res.ok) {
           const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
+          if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
           const state = data.state;
           syncLiveModel(state);
           if (!data.running || !state || (!state.isStreaming && !state.isPromptRunning)) {
@@ -1228,22 +1245,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       await delay(PROMPT_SETTLE_POLL_MS);
     }
-  }, [finishPromptWithoutStream, syncLiveModel]);
+  }, [fetchSessionRead, finishPromptWithoutStream, syncLiveModel]);
 
   const waitForBashSettlement = useCallback(async (sid: string) => {
     const recoveryId = bashRecoveryIdRef.current + 1;
     bashRecoveryIdRef.current = recoveryId;
 
     while (
-      bashRunningRef.current
+      sessionHookMountedRef.current
+      && bashRunningRef.current
       && bashRecoveryIdRef.current === recoveryId
       && sessionIdRef.current === sid
     ) {
       await delay(BASH_STATE_RECONCILE_MS);
       try {
-        const res = await fetch(agentStatusUrl(sid));
+        const res = await fetchSessionRead(agentStatusUrl(sid));
         if (!res.ok) continue;
         const data = await res.json() as { state?: AgentStateResponse };
+        if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
         syncLiveModel(data.state);
         if (data.state?.isBashRunning) continue;
 
@@ -1257,7 +1276,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Keep polling while the page is mounted; network recovery is transparent.
       }
     }
-  }, [loadSession, syncLiveModel]);
+  }, [fetchSessionRead, loadSession, syncLiveModel]);
 
   // Reconcile client streaming state with the server. When SSE events are
   // missed (network drop, mobile tab backgrounded, half-open connection),
@@ -1265,17 +1284,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // If the server reports idle while we still think it's running, finish
   // through the same settlement path used by non-streaming prompts.
   const reconcileAgentState = useCallback(async (sid: string) => {
-    if (!agentRunningRef.current || sessionIdRef.current !== sid) return;
+    if (!sessionHookMountedRef.current || !agentRunningRef.current || sessionIdRef.current !== sid) return;
     const runId = promptRunIdRef.current;
     const usageRequestId = ++contextUsageRequestIdRef.current;
     try {
-      const res = await fetch(agentStatusUrl(sid));
+      const res = await fetchSessionRead(agentStatusUrl(sid));
       if (!res.ok) return;
       const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
       // A slow response can straddle a run boundary (previous run finished
       // and the user already started the next one while this request was in
       // flight) — everything in it is stale, drop it.
-      if (sessionIdRef.current !== sid || promptRunIdRef.current !== runId) return;
+      if (!sessionHookMountedRef.current || sessionIdRef.current !== sid || promptRunIdRef.current !== runId) return;
       const state = data.state;
       applyLiveUsage(state, sid, runId, usageRequestId);
       syncLiveModel(state);
@@ -1296,7 +1315,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (state) {
         applyExtensionDisplays(state);
         // The poll leaves the prompt out: read the one the run ended with once, as agent_end does.
-        fetch(`/api/agent/${encodeURIComponent(sid)}`)
+        fetchSessionRead(`/api/agent/${encodeURIComponent(sid)}`)
           .then((r) => r.ok ? r.json() : null)
           .then((d: { state?: AgentStateResponse } | null) => {
             if (!d || !sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
@@ -1308,7 +1327,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch {
       // Network still down — the next poll / visibility / online tick retries.
     }
-  }, [applyExtensionDisplays, applyLiveUsage, finishPromptWithoutStream, syncLiveModel]);
+  }, [applyExtensionDisplays, applyLiveUsage, fetchSessionRead, finishPromptWithoutStream, syncLiveModel]);
 
   // Recovery net for missed SSE events: while the agent is running, verify
   // against the server periodically and whenever the tab returns to the
@@ -1461,7 +1480,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const runId = promptRunIdRef.current;
           const usageRequestId = ++contextUsageRequestIdRef.current;
           loadSession(sid);
-          fetch(`/api/agent/${encodeURIComponent(sid)}`)
+          fetchSessionRead(`/api/agent/${encodeURIComponent(sid)}`)
             .then((r) => r.ok ? r.json() : null)
             .then((d: { state?: AgentStateResponse } | null) => {
               if (!d || !sessionHookMountedRef.current || sessionIdRef.current !== sid || promptRunIdRef.current !== runId) return;
@@ -1763,7 +1782,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, fetchSessionRead, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
@@ -2551,19 +2570,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Load session on mount
   useEffect(() => {
     sessionHookMountedRef.current = true;
+    if (sessionReadControllerRef.current?.signal.aborted) sessionReadControllerRef.current = null;
+    const loadFlights = loadFlightsRef.current;
     // Usage reads started before a remount are stale.
     contextUsageAppliedIdRef.current = contextUsageRequestIdRef.current;
     if (session) {
       sessionIdRef.current = session.id;
       loadSession(session.id, !restoredFromCacheRef.current, true, {
         force: true,
-        prefetchedRead: getPrefetchedSessionViewRead(session.id),
+        prefetchedRead: getPrefetchedSessionViewRead(session.id, sessionReadSignal()),
       }).then((load) => {
         applyLoadedAgentState(session.id, load.status === "loaded" ? load.agentState : null);
       });
     }
     return () => {
       sessionHookMountedRef.current = false;
+      sessionReadControllerRef.current?.abort();
+      loadFlights.clear();
       const abandonedDraftKey = isNew ? newSessionDraftKey : null;
       if (abandonedDraftKey) {
         queueMicrotask(() => {

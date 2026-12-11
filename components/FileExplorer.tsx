@@ -238,11 +238,12 @@ async function responseError(res: Response, fallback: string): Promise<Error> {
   return new Error(message);
 }
 
-async function fetchEntries(dirPath: string, showHidden = false): Promise<FileNode[]> {
+async function fetchEntries(dirPath: string, showHidden = false, signal?: AbortSignal): Promise<FileNode[]> {
   const encoded = encodeFilePathForApi(dirPath);
-  const res = await fetch(`/api/files/${encoded}?type=list${showHidden ? "&hidden=1" : ""}`);
+  const res = await fetch(`/api/files/${encoded}?type=list${showHidden ? "&hidden=1" : ""}`, { signal });
   if (!res.ok) throw await responseError(res, "Failed to load files");
   const data = await res.json() as { entries?: FileEntry[] };
+  signal?.throwIfAborted();
   return (data.entries ?? []).map((e) => ({
     name: e.name,
     fullPath: joinFilePath(dirPath, e.name),
@@ -403,18 +404,25 @@ export function TreeNode({
     setAllowLinkError(null);
   }, [node.outsideLinkTarget]);
 
+  const childrenReadRef = useRef<AbortController | null>(null);
+  useEffect(() => () => childrenReadRef.current?.abort(), [node.fullPath]);
+
   const loadChildren = useCallback(async (force = false) => {
     if (loaded && !force) return;
+    childrenReadRef.current?.abort();
+    const controller = new AbortController();
+    childrenReadRef.current = controller;
     setLoading(true);
     setLoadError(null);
     try {
-      const entries = await fetchEntries(node.fullPath, showHidden);
+      const entries = await fetchEntries(node.fullPath, showHidden, controller.signal);
+      if (controller.signal.aborted) return;
       setChildren(entries);
       setLoaded(true);
     } catch (error) {
-      setLoadError(errorMessage(error));
+      if (!controller.signal.aborted) setLoadError(errorMessage(error));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [loaded, node.fullPath, showHidden]);
 
@@ -1639,12 +1647,12 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
     setLoading(cwdChanged);
     setError(null);
-    let cancelled = false;
-    fetchEntries(cwd, showHidden)
-      .then((entries) => { if (!cancelled) setRoots(entries); })
-      .catch((e) => { if (!cancelled) setError(errorMessage(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    fetchEntries(cwd, showHidden, controller.signal)
+      .then((entries) => { if (!controller.signal.aborted) setRoots(entries); })
+      .catch((e) => { if (!controller.signal.aborted) setError(errorMessage(e)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => { controller.abort(); };
   }, [cwd, refreshKey, treeRefreshKey, showHidden]);
 
   // Files changed outside pi-web (an editor, a terminal) show up once the

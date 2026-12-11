@@ -2,11 +2,13 @@
 
 分支、数据目录、启动及同步约定见 [Miro 工作流](miro-workflow.md)；本 Fork 的稳定主线是 `miro/main`，开发集成为 `miro/dev`。首次整理与 PiWeb 0.18.0 / Pi 1.6.0 升级的完整验收见 [升级记录](miro-upgrade-2026-11-25.md)：3820 项通过、0 失败、2 项原有跳过，并完成隔离真实 HTTP 重启与全部定制浏览器回归。下列各功能小节保留其阶段性专项证据，正式服务状态以部署回执为准。
 
-## 会话切换复用进行中的历史预取
+## 会话切换优先加载正文并复用预取
 
-`lib/session-view-prefetch.ts` 的预取沿用挂载读取的 `force=1` 磁盘新鲜度检查；切换等待超过 200 ms 时，`hooks/useAgentSession.ts` 接用进行中的完整响应，不再并发请求同一份历史。失败预取仍走正式读取的重试与错误提示；已完成的预取不替代后续挂载的新鲜度校验，已有分页缓存保持原逻辑。
+`lib/session-view-prefetch.ts` 的预取沿用挂载读取的 `force=1` 磁盘新鲜度检查；本次导航可一次接用进行中或刚完成的完整响应，不再重复请求同一份历史。消费或导航变化后清理，后续挂载仍校验新鲜度；失败预取走正式读取与错误提示，已有分页缓存保持原逻辑。
 
-这是 [Web 历史加载链路](https://github.com/agegr/pi-web/blob/main/lib/session-view-prefetch.ts) 的局部缺陷修复，扩展接口不能协调内置请求。本轮未检索上游 Issue/PR；上游提供等价请求复用后可移除补丁。回归：`lib/session-view-prefetch.test.mjs`、`hooks/session-view-cache.test.mjs`，覆盖慢预取、完整字段、失败回退、已完成读取失效及分页缓存。
+`hooks/useAgentSession.ts` 在卸载时取消页面历史与状态读取，不停止后台代理。自动模型读取、新 cwd 的工作树和文件树等正文历史加载结束后再启动；同 cwd 已挂载的文件树保留上传与展开状态，显式文件操作不被阻塞。`useWorktreeListing` 和 `FileExplorer` 取消过期列表请求，避免占用 HTTP/1.1 连接。
+
+这是 [Web 历史加载链路](https://github.com/agegr/pi-web/blob/main/lib/session-view-prefetch.ts) 的局部缺陷修复，扩展接口不能协调内置请求。本轮未检索上游 Issue/PR；上游提供等价请求复用后可移除补丁。回归：`lib/session-view-prefetch.test.mjs`、`hooks/session-view-cache.test.mjs`、`hooks/model-loading.test.mjs`、`hooks/useWorktreeListing.test.mjs`、`components/AppShell.history-ready.test.mjs`、`components/SessionSidebar.reads.test.mjs`、`components/FileExplorer.requests.test.mjs`，覆盖预取消费与失效、失败回退、分页缓存、卸载取消与 StrictMode 重挂载、正文优先及同目录文件树保留。
 
 ## 文件标签按项目或会话归属
 

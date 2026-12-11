@@ -37,7 +37,7 @@ interface WorktreeListingBody {
 }
 
 /** Lists `selectedCwd`'s worktrees again whenever it or `refreshKey` changes. */
-export function useWorktreeListing(selectedCwd: string | null, refreshKey: number | undefined) {
+export function useWorktreeListing(selectedCwd: string | null, refreshKey: number | undefined, enabled = true) {
   const [worktreeState, setWorktreeState] = useState<WorktreeListing | null>(null);
   const [worktreeLoadingCwd, setWorktreeLoadingCwd] = useState<string | null>(null);
   /**
@@ -53,19 +53,28 @@ export function useWorktreeListing(selectedCwd: string | null, refreshKey: numbe
   const nonGitCwdsRef = useRef<Set<string> | null>(null);
   nonGitCwdsRef.current ??= new Set(loadNonGitCwds());
   const [reloadKey, setReloadKey] = useState(0);
+  const settledReadRef = useRef<{ cwd: string; reloadKey: number; refreshKey: number | undefined } | null>(null);
 
   useLayoutEffect(() => {
+    if (settledReadRef.current?.cwd !== selectedCwd) settledReadRef.current = null;
     if (!selectedCwd) {
       setWorktreeState(null);
       setWorktreeLoadingCwd(null);
       return;
     }
-    let cancelled = false;
+    if (!enabled) {
+      setWorktreeLoadingCwd(null);
+      return;
+    }
+    const settled = settledReadRef.current;
+    if (settled?.cwd === selectedCwd && settled.reloadKey === reloadKey && settled.refreshKey === refreshKey) return;
+    const controller = new AbortController();
     setWorktreeLoadingCwd(selectedCwd);
-    fetch(`/api/worktrees?cwd=${encodeURIComponent(selectedCwd)}`)
+    fetch(`/api/worktrees?cwd=${encodeURIComponent(selectedCwd)}`, { signal: controller.signal })
       .then((r) => r.json())
       .then((d: WorktreeListingBody) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
+        settledReadRef.current = { cwd: selectedCwd, reloadKey, refreshKey };
         setWorktreeLoadingCwd(null);
         setRemovedCwd(missingCwdFromBody(d) === selectedCwd || d.removedWorktree === true ? selectedCwd : null);
         if (d.error || !d.projectRoot) {
@@ -87,13 +96,14 @@ export function useWorktreeListing(selectedCwd: string | null, refreshKey: numbe
         });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
+          settledReadRef.current = { cwd: selectedCwd, reloadKey, refreshKey };
           setWorktreeLoadingCwd(null);
           setWorktreeState(null);
         }
       });
-    return () => { cancelled = true; };
-  }, [selectedCwd, reloadKey, refreshKey]);
+    return () => { controller.abort(); };
+  }, [selectedCwd, reloadKey, refreshKey, enabled]);
 
   const reloadWorktrees = useCallback(() => setReloadKey((k) => k + 1), []);
 

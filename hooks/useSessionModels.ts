@@ -70,6 +70,8 @@ export interface SessionModelsOptions {
   context: { model?: SelectedModel | null; thinkingLevel?: string; messageCount: number } | undefined;
   initialChoices: NewSessionChoices | null;
   modelsRefreshKey: number | undefined;
+  /** History gets the first connection slots when opening an existing session. */
+  deferInitialRead?: boolean;
   onNewSessionChoicesChange: ((choices: NewSessionChoices) => void) | undefined;
   addNotice: (notice: { id?: string; message: string; type?: NoticeType }) => void;
   // The session's own state, which a switch reads and waits on.
@@ -84,7 +86,7 @@ export interface SessionModelsOptions {
 
 export function useSessionModels(options: SessionModelsOptions) {
   const {
-    isNew, session, newSessionCwd, context, initialChoices, modelsRefreshKey, onNewSessionChoicesChange, addNotice,
+    isNew, session, newSessionCwd, context, initialChoices, modelsRefreshKey, deferInitialRead = false, onNewSessionChoicesChange, addNotice,
     sessionIdRef, ensuringNewSessionRef, agentRunningRef, bashRunningRef, sessionHookMountedRef, loadSessionRef,
   } = options;
   const loadSession = useCallback(
@@ -483,6 +485,7 @@ export function useSessionModels(options: SessionModelsOptions) {
 
   // Load the model list with bounded retries; loadModels exposes each failure.
   useEffect(() => {
+    if (deferInitialRead) return;
     const controller = new AbortController();
     (async () => {
       for (let attempt = 0; ; attempt++) {
@@ -499,7 +502,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       }
     })();
     return () => controller.abort();
-  }, [loadModels, modelsRefreshKey]);
+  }, [deferInitialRead, loadModels, modelsRefreshKey]);
 
   return {
     modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,

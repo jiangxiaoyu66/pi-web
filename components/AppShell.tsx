@@ -182,6 +182,20 @@ export function AppShell() {
   // stale (e.g. a delete that completes after the user navigated away).
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
+  const historySessionId = selectedSession?.id ?? null;
+  const [historyReadiness, setHistoryReadiness] = useState<{ sessionId: string | null; ready: boolean }>({ sessionId: null, ready: false });
+  // Reset during selection's render, before children can start secondary reads.
+  // Returning to a session whose previous mount was ready still waits for this mount.
+  if (historyReadiness.sessionId !== historySessionId) {
+    setHistoryReadiness({ sessionId: historySessionId, ready: false });
+  }
+  const deferSessionReads = Boolean(historySessionId && (historyReadiness.sessionId !== historySessionId || !historyReadiness.ready));
+  const handleHistoryReady = useCallback((sessionId: string) => {
+    if (selectedSessionRef.current?.id !== sessionId) return;
+    setHistoryReadiness((current) => current.sessionId === sessionId && !current.ready
+      ? { sessionId, ready: true }
+      : current);
+  }, []);
   const [sessionCatalog, setSessionCatalog] = useState<SessionInfo[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const handleSessionsChange = useCallback((sessions: SessionInfo[]) => {
@@ -1906,6 +1920,7 @@ export function AppShell() {
         settingsCwd={projectTrustCwd}
         onCapabilitySettings={openSettingsSection}
         selectedSessionId={selectedSession?.id ?? null}
+        deferSessionReads={deferSessionReads}
         onSelectSession={handleSelectSession}
         onSelectSideChat={handleSelectSideChat}
         onNewSession={handleNewSession}
@@ -3105,6 +3120,7 @@ export function AppShell() {
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onComposerReady={handleComposerReady}
+              onHistoryReady={handleHistoryReady}
               onToolbarFeed={handleToolbarFeed}
               onLongLivedUiFeed={setLongLivedUiFeed}
               onSkillReadsChange={handleSkillReadsChange}

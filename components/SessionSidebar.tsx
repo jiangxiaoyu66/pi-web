@@ -2,6 +2,7 @@
 
 import type { MessageKey } from "@/lib/i18n/types";
 import { useEffect, useImperativeHandle, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref, type RefObject, type UIEvent as ReactUIEvent } from "react";
+import { flushSync } from "react-dom";
 import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
 import {
@@ -259,6 +260,8 @@ interface Props {
   settingsCwd?: string | null;
   onCapabilitySettings: (section: "skills" | "mcp" | "plugins" | "agents") => void;
   selectedSessionId: string | null;
+  /** Keep automatic worktree and file reads behind the main chat's initial history. */
+  deferSessionReads?: boolean;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => void;
   /** The row menu's "Insert into chat": the session joins the open composer as a chip. */
   onInsertSessionReference?: (session: SessionInfo) => void;
@@ -829,13 +832,21 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSessionId, deferSessionReads = false, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
   // finger, not only a phone's width: the CSS row sizes' switch.
   const touchRows = useTouchRows();
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
+  const explorerCwd = selectedCwd ?? selectedCwdProp ?? null;
+  const [permittedExplorerCwd, setPermittedExplorerCwd] = useState<string | null>(null);
+  // History only gates a cwd that has not started reading. Session switches in
+  // the same cwd must not unmount the explorer (including an active upload).
+  if (!deferSessionReads && explorerCwd !== permittedExplorerCwd) {
+    setPermittedExplorerCwd(explorerCwd);
+  }
+  const readsDeferred = deferSessionReads && permittedExplorerCwd !== explorerCwd;
   const [homeDir, setHomeDir] = useState<string>("");
   // The files tab's project and worktree picker.
   const filesPickerRef = useRef<ProjectWorktreePickerHandle>(null);
@@ -847,7 +858,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     currentWorktreePath,
     reloadWorktrees,
     addListedWorktree,
-  } = useWorktreeListing(selectedCwd, refreshKey);
+  } = useWorktreeListing(selectedCwd, refreshKey, !readsDeferred);
   const [explorerKey, setExplorerKey] = useState(0);
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
@@ -2720,6 +2731,8 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     menuEntries = uploadMenuItems((kind) => {
       // The upload's progress and summary are the tree's: a folded section opens.
       if (stacked && filesCollapsed) setFilesSectionCollapsed(false);
+      // The native picker needs the explorer mounted within this user action.
+      if (readsDeferred) flushSync(() => setPermittedExplorerCwd(explorerCwd));
       fileExplorerRef.current?.openUploadPicker(kind);
     }, t);
   } else if (menu?.kind === "archive") {
@@ -2804,7 +2817,6 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
     onMoveGroup: moveProject,
   } as const;
 
-  const explorerCwd = selectedCwd ?? selectedCwdProp ?? null;
   const changedFilesTitle = explorerCwd && changesCount > 0 ? t("sidebar.changedFiles", { count: changesCount }) : undefined;
   // The changes view's key turns disabled once nothing is changed (a
   // commit, a revert), under a keyboard user too. The browser blurs it to
@@ -2886,6 +2898,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
         if (stacked && filesCollapsed) setFilesSectionCollapsed(false);
         // The new folder's row is in the tree: the changes view gives way.
         setChangesCollapsed(true);
+        if (readsDeferred) flushSync(() => setPermittedExplorerCwd(explorerCwd));
         fileExplorerRef.current?.createFolder();
       }}
       disabled={!explorerCwd}
@@ -2897,6 +2910,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   const refreshButton = (
     <ToolbarIconButton
       onClick={() => {
+        setPermittedExplorerCwd(explorerCwd);
         if (onExplorerRefresh) onExplorerRefresh();
         else setExplorerKey((k) => k + 1);
         setExplorerRefreshDone(true);
@@ -2913,6 +2927,7 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
   const ignoredFilesButton = (className?: string) => (
     <ToolbarIconButton
       onClick={() => {
+        setPermittedExplorerCwd(explorerCwd);
         const next = !showIgnoredFiles;
         setShowIgnoredFiles(next);
         saveShowIgnoredFiles(next);
@@ -3344,11 +3359,11 @@ export function SessionSidebar({ settingsCwd, onCapabilitySettings, selectedSess
             )}
           </div>
 
-          {/* Mounted whenever there is a cwd, also while the tab or the folded
-              section hides it, so the expanded tree, a search and an upload in
-              progress survive a switch. */}
-          <div ref={explorerScrollRef} className="sidebar-files-scroll scrollbar-subtle">
-            {explorerCwd && (
+          {/* Wait for initial history before mounting reads for this cwd.
+              Afterwards keep mounted across tab and section visibility changes. */}
+          <div ref={explorerScrollRef} className="sidebar-files-scroll scrollbar-subtle" aria-busy={readsDeferred}>
+            {explorerCwd && readsDeferred && <div role="status">{t("chat.loadingSession")}</div>}
+            {explorerCwd && !readsDeferred && (
               <FileExplorer
                 ref={fileExplorerRef}
                 cwd={explorerCwd}

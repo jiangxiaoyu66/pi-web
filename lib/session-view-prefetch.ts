@@ -59,12 +59,43 @@ export function snapshotOfSessionRead(sessionId: string, read: SessionViewRead):
   };
 }
 
-const flights = new Map<string, { response: Promise<Response>; done: Promise<void> }>();
+interface PrefetchRead {
+  response: Promise<Response>;
+  done: Promise<void>;
+  controller: AbortController;
+  epoch: number;
+  consumed: boolean;
+  settled: boolean;
+}
 
-/** A cold mount can join a pending read instead of competing with its own request. */
-export function getPrefetchedSessionViewRead(sessionId: string): Promise<Response | undefined> | undefined {
-  return flights.get(sessionId)?.response.then(
-    (response) => response.ok ? response.clone() : undefined,
+// At most the selected navigation's handoff and one speculative row are retained.
+// Completed responses have no TTL: consumption or a change of intent drops them.
+const flights = new Map<string, PrefetchRead>();
+let selectedReadId: string | undefined;
+let committingSelectionId: string | undefined;
+
+function discardRead(sessionId: string, entry: PrefetchRead): void {
+  flights.delete(sessionId);
+  entry.controller.abort();
+}
+
+/** One mount can adopt this intent's read, even if it finished before selection. */
+export function getPrefetchedSessionViewRead(sessionId: string, signal?: AbortSignal): Promise<Response | undefined> | undefined {
+  const entry = flights.get(sessionId);
+  if (signal?.aborted || !entry || entry.consumed || entry.epoch !== navigationEpoch) return undefined;
+  entry.consumed = true;
+  if (entry.settled) flights.delete(sessionId);
+  if (signal && !entry.settled) {
+    const abort = () => {
+      if (flights.get(sessionId) === entry) flights.delete(sessionId);
+      entry.controller.abort();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    void entry.done.finally(() => signal.removeEventListener("abort", abort));
+  }
+  return entry.response.then(
+    (response) => response.ok && entry.epoch === navigationEpoch && !entry.controller.signal.aborted && !signal?.aborted
+      ? response.clone() : undefined,
     () => undefined, // The mount retries failed speculative reads with its normal error handling.
   );
 }
@@ -76,21 +107,36 @@ export function prefetchSessionView(sessionId: string): Promise<void> {
   if (inflight) return inflight.done;
   // The mount normally forces a disk-freshness check. A read it can adopt must
   // make that same check, including when an idle wrapper trails the file.
-  const response = fetch(sessionViewReadUrl(sessionId, true));
+  for (const [id, entry] of flights) {
+    if (id !== selectedReadId) discardRead(id, entry);
+  }
+  const controller = new AbortController();
+  const response = fetch(sessionViewReadUrl(sessionId, true), { signal: controller.signal });
+  const entry: PrefetchRead = {
+    response, done: Promise.resolve(), controller, epoch: navigationEpoch, consumed: false, settled: false,
+  };
+  flights.set(sessionId, entry);
+  let successful = false;
   const flight = (async () => {
     try {
       const res = await response;
       if (!res.ok) return;
       const snapshot = snapshotOfSessionRead(sessionId, await res.clone().json() as SessionViewRead);
+      successful = true;
       // One stored meanwhile (the chat leaving this session) may hold a wider window.
-      if (snapshot && !peekSessionViewSnapshot(sessionId)) setSessionViewSnapshot(snapshot);
+      if (snapshot && entry.epoch === navigationEpoch && !controller.signal.aborted
+        && !peekSessionViewSnapshot(sessionId)) setSessionViewSnapshot(snapshot);
     } catch {
       // The chat reads the session itself when it opens.
     }
   })();
-  const entry = { response, done: flight };
-  flights.set(sessionId, entry);
-  void flight.finally(() => { if (flights.get(sessionId) === entry) flights.delete(sessionId); });
+  entry.done = flight;
+  void flight.finally(() => {
+    entry.settled = true;
+    if (flights.get(sessionId) === entry && (entry.consumed || !successful)) {
+      flights.delete(sessionId);
+    }
+  });
   return flight;
 }
 
@@ -110,7 +156,24 @@ let navigationEpoch = 0;
 
 /** Any other session pick or new session: a pick still waiting for its view is dropped. */
 export function noteSessionNavigation(): void {
+  advanceNavigation(committingSelectionId);
+}
+
+function advanceNavigation(keepSessionId?: string): void {
   navigationEpoch++;
+  cancelHoverPrefetch();
+  selectedReadId = keepSessionId;
+  for (const [id, entry] of flights) {
+    if (id === keepSessionId && !entry.consumed) entry.epoch = navigationEpoch;
+    else discardRead(id, entry);
+  }
+}
+
+function commitSelection(sessionId: string, select: () => void): void {
+  // AppShell synchronously notes navigation from inside select. That is this
+  // same pick, not a departure; preserve its handoff across that notification.
+  committingSelectionId = sessionId;
+  try { select(); } finally { committingSelectionId = undefined; }
 }
 
 /**
@@ -118,22 +181,25 @@ export function noteSessionNavigation(): void {
  * another pick or navigation came first.
  */
 export function selectWhenSessionViewReady(sessionId: string, select: () => void, maxWaitMs = SELECT_WAIT_MS): void {
-  const epoch = ++navigationEpoch;
+  advanceNavigation(sessionId);
+  const epoch = navigationEpoch;
   if (peekSessionViewSnapshot(sessionId)) {
-    select();
+    commitSelection(sessionId, select);
     return;
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, maxWaitMs); });
   void Promise.race([prefetchSessionView(sessionId), timeout]).then(() => {
     clearTimeout(timer);
-    if (epoch === navigationEpoch) select();
+    if (epoch === navigationEpoch) commitSelection(sessionId, select);
   });
 }
 
 /** Test seam: drop all module state. */
 export function resetSessionViewPrefetchForTests(): void {
-  flights.clear();
+  for (const [id, entry] of flights) discardRead(id, entry);
   clearTimeout(hoverTimer);
+  selectedReadId = undefined;
+  committingSelectionId = undefined;
   navigationEpoch = 0;
 }

@@ -155,6 +155,102 @@ test("a cold mount joins a slow sidebar read and displays its full response with
   }
 });
 
+test("a completed sidebar selection supplies the full fresh read without a second request", async () => {
+  const env = setup();
+  let mounted;
+  const serverFetch = globalThis.fetch;
+  let historyReads = 0;
+  globalThis.fetch = async (url, init) => {
+    const response = await serverFetch(url, init);
+    if (new URL(url, "http://pi.test").pathname !== "/api/sessions/A") return response;
+    historyReads++;
+    return json({ ...await response.json(), toolNames: ["read"] });
+  };
+  try {
+    let selected = false;
+    selectWhenSessionViewReady("A", () => { selected = true; });
+    await settle();
+    assert.equal(selected, true);
+    mounted = await env.mount();
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+    assert.deepEqual(mounted.hook.result.data.toolNames, ["read"]);
+    assert.equal(historyReads, 1);
+  } finally {
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
+
+for (const pendingPath of ["/api/sessions/A", "/api/sessions/A/state"]) {
+  test(`leaving the view aborts its pending ${pendingPath} read without an error or another request`, async () => {
+    const env = setup();
+    let mounted;
+    const serverFetch = globalThis.fetch;
+    const signals = [];
+    const urls = [];
+    globalThis.fetch = (url, init) => {
+      const path = new URL(url, "http://pi.test").pathname;
+      urls.push(path);
+      if (path !== pendingPath) return serverFetch(url, init);
+      signals.push(init?.signal);
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("View left", "AbortError")), { once: true });
+      });
+    };
+    try {
+      mounted = await env.mount();
+      assert.equal(signals.length, 1);
+      assert.ok(signals[0] instanceof AbortSignal);
+      mounted.hook.unmount();
+      assert.equal(signals[0].aborted, true);
+      await settle();
+      assert.equal(mounted.hook.result.error, null);
+      assert.equal(signals.length, 1, "no retry after unmount");
+      if (pendingPath === "/api/sessions/A") assert.ok(!urls.includes("/api/sessions/A/state"));
+      assert.ok(!urls.some((url) => url.endsWith("/abort")), "leaving must not stop the agent");
+    } finally {
+      mounted?.hook.unmount();
+      env.cleanup();
+    }
+  });
+}
+
+test("StrictMode effect replay gets a fresh signal and drops the abandoned history response", async () => {
+  const env = setup();
+  let mounted;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const serverFetch = globalThis.fetch;
+  const signals = [];
+  globalThis.fetch = async (url, init) => {
+    const response = await serverFetch(url, init);
+    if (new URL(url, "http://pi.test").pathname !== "/api/sessions/A") return response;
+    signals.push(init?.signal);
+    if (signals.length === 1) {
+      await held; // Deliberately ignore abort to exercise the late-response guard.
+      const body = await response.json();
+      return json({ ...body, context: { ...body.context, messages: [user("stale")], entryIds: ["stale"] } });
+    }
+    return response;
+  };
+  try {
+    mounted = await env.mount();
+    mounted.hook.remount();
+    await mounted.flush();
+    assert.equal(signals.length, 2);
+    assert.equal(signals[0].aborted, true);
+    assert.equal(signals[1].aborted, false);
+    release();
+    await mounted.flush();
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+    assert.equal(mounted.hook.result.error, null);
+  } finally {
+    release();
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
+
 test("a failed sidebar read falls back to the mount's own forced read", async () => {
   const env = setup();
   let mounted;
