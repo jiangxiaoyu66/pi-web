@@ -11,6 +11,12 @@
 - 个人 Fork 的 GitHub 默认分支为 `miro/main`；历史功能分支不自动删除。
 - 仓库已有 `.github/workflows/miro-release.yml`：在本 Fork 的 `miro/main` push、`miro-v*` tag push 或手动触发时构建生产包并发布 GitHub Release；不等同于完整回归 CI。当前远端执行结果及凭据权限未核实，不沿用历史权限判断。同步上游本身不创建发布标签，也不向官方 npm 包发布。
 
+## 发布说明
+
+每次发布前更新 [本次发布说明](miro-release-notes.md) 的“本次更新”和“已知限制”，与代码一起提交。打包前会校验非空中文内容，并与原 `miro-latest` 正文记录的提交比较：新提交沿用同一份说明会失败，同 SHA 重跑可复用。Release 自动附版本、完整提交号、安装命令和比较链接；历史打包补录见 [发布历史](miro-release-history.md)。认证、网络或基线读取失败不得跳过门禁。
+
+验证命令：`node --test bin/miro-release-notes.test.mjs`。
+
 ## 开发位置确认
 
 - 允许在独立 worktree 开发，但开始开发或升级前，主代理须通过 `ask_user_web` 询问：创建 worktree，还是在现有工作目录的哪条具体分支开发。
