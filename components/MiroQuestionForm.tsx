@@ -220,12 +220,15 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inlin
         .other { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
         .other > input { flex: 1; min-width: 140px; }
         button { border: 1px solid var(--border); border-radius: 5px; background: var(--bg-panel); color: var(--text); padding: 8px 10px; cursor: pointer; font: inherit; font-size: 12px; }
-        button:hover { background: var(--bg-hover); }
-        button[aria-pressed=true], button[aria-current=step] { border-color: var(--accent); background: var(--bg-selected); }
-        button:disabled { opacity: .5; cursor: default; }
+        button:hover:not(:disabled) { background: var(--bg-hover); }
+        button[aria-pressed=true], button[aria-current=step] { border-color: var(--accent); background: var(--bg-selected); color: var(--accent); }
+        button[aria-pressed=true]:hover, button[aria-current=step]:hover { background: var(--bg-selected); }
+        button:disabled { background: var(--bg-panel); border-color: var(--border); color: var(--text-muted); cursor: default; }
         button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         footer { border-top: 1px solid var(--border); }
-        .submit { margin-left: auto; border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
+        button.submit { margin-left: auto; border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
+        button.submit:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
+        button.submit:disabled { border-color: var(--border); background: var(--bg-panel); color: var(--text-muted); }
         .error { color: var(--text); border-left: 3px solid var(--accent); padding: 8px; background: var(--bg-selected); }
         @media (max-width: 480px) { .question-overlay { padding: 6px; } header, .toolbar, footer, .body { padding: 10px; } }
       `}</style>
