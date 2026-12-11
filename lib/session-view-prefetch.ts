@@ -59,26 +59,38 @@ export function snapshotOfSessionRead(sessionId: string, read: SessionViewRead):
   };
 }
 
-const flights = new Map<string, Promise<void>>();
+const flights = new Map<string, { response: Promise<Response>; done: Promise<void> }>();
+
+/** A cold mount can join a pending read instead of competing with its own request. */
+export function getPrefetchedSessionViewRead(sessionId: string): Promise<Response | undefined> | undefined {
+  return flights.get(sessionId)?.response.then(
+    (response) => response.ok ? response.clone() : undefined,
+    () => undefined, // The mount retries failed speculative reads with its normal error handling.
+  );
+}
 
 /** Reads a session's view into the cache unless it is there; one read per session at a time. */
 export function prefetchSessionView(sessionId: string): Promise<void> {
   if (peekSessionViewSnapshot(sessionId)) return Promise.resolve();
   const inflight = flights.get(sessionId);
-  if (inflight) return inflight;
+  if (inflight) return inflight.done;
+  // The mount normally forces a disk-freshness check. A read it can adopt must
+  // make that same check, including when an idle wrapper trails the file.
+  const response = fetch(sessionViewReadUrl(sessionId, true));
   const flight = (async () => {
     try {
-      const res = await fetch(sessionViewReadUrl(sessionId));
+      const res = await response;
       if (!res.ok) return;
-      const snapshot = snapshotOfSessionRead(sessionId, await res.json() as SessionViewRead);
+      const snapshot = snapshotOfSessionRead(sessionId, await res.clone().json() as SessionViewRead);
       // One stored meanwhile (the chat leaving this session) may hold a wider window.
       if (snapshot && !peekSessionViewSnapshot(sessionId)) setSessionViewSnapshot(snapshot);
     } catch {
       // The chat reads the session itself when it opens.
     }
   })();
-  flights.set(sessionId, flight);
-  void flight.finally(() => flights.delete(sessionId));
+  const entry = { response, done: flight };
+  flights.set(sessionId, entry);
+  void flight.finally(() => { if (flights.get(sessionId) === entry) flights.delete(sessionId); });
   return flight;
 }
 

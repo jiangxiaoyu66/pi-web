@@ -12,6 +12,7 @@ const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: 
 const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { deleteSessionViewSnapshot, getSessionViewSnapshot, setSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");
+const { prefetchSessionView, resetSessionViewPrefetchForTests, selectWhenSessionViewReady } = await jiti.import("@/lib/session-view-prefetch");
 
 globalThis.document ??= Object.assign(new EventTarget(), { visibilityState: "visible" });
 globalThis.window ??= new EventTarget();
@@ -108,10 +109,79 @@ function setup() {
     for (const source of sources) source.close();
     mock.timers.reset();
     deleteSessionViewSnapshot("A");
+    resetSessionViewPrefetchForTests();
   };
 
   return { server, mount, texts, cleanup };
 }
+
+test("a cold mount joins a slow sidebar read and displays its full response without a second history request", async () => {
+  const env = setup();
+  let mounted;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const serverFetch = globalThis.fetch;
+  const historyUrls = [];
+  globalThis.fetch = async (requestUrl) => {
+    const response = await serverFetch(requestUrl);
+    if (new URL(requestUrl, "http://pi.test").pathname === "/api/sessions/A") {
+      historyUrls.push(requestUrl);
+      await held;
+      const body = await response.json();
+      return json({ ...body, toolNames: ["read"], wrapperRebuilt: true });
+    }
+    return response;
+  };
+  try {
+    let selected = false;
+    selectWhenSessionViewReady("A", () => { selected = true; });
+    mock.timers.tick(200);
+    await settle();
+    assert.equal(selected, true);
+    mounted = await env.mount();
+    assert.equal(mounted.hook.result.loading, true);
+    assert.equal(historyUrls.length, 1, "mount must not issue a second history read");
+    assert.equal(new URL(historyUrls[0], "http://pi.test").searchParams.get("force"), "1", "the shared read still checks disk freshness");
+    release();
+    await mounted.flush();
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+    assert.equal(mounted.hook.result.loading, false);
+    assert.deepEqual(mounted.hook.result.data.toolNames, ["read"]);
+    assert.equal(mounted.hook.result.data.wrapperRebuilt, true);
+  } finally {
+    release();
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
+
+test("a failed sidebar read falls back to the mount's own forced read", async () => {
+  const env = setup();
+  let mounted;
+  let rejectRead;
+  const held = new Promise((_, reject) => { rejectRead = reject; });
+  const serverFetch = globalThis.fetch;
+  let historyReads = 0;
+  globalThis.fetch = (requestUrl) => {
+    if (new URL(requestUrl, "http://pi.test").pathname === "/api/sessions/A" && ++historyReads === 1) return held;
+    return serverFetch(requestUrl);
+  };
+  try {
+    const prefetch = prefetchSessionView("A");
+    mounted = await env.mount();
+    rejectRead(new Error("connection lost"));
+    await prefetch;
+    await mounted.flush();
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+    assert.equal(mounted.hook.result.loading, false);
+    assert.equal(mounted.hook.result.error, null);
+    assert.equal(historyReads, 2);
+  } finally {
+    rejectRead(new Error("cleanup"));
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
 
 test("paging upward survives a session switch without corrupting cached entry alignment", async () => {
   const env = setup();
