@@ -6,7 +6,7 @@ export const zhCNLocale: LocalePlugin = {
   label: "简体中文",
   messages: {
     "skillOverview.toolbar": "技能 · 本会话 {count} 个",
-    "skillOverview.turnCount": "技能 {count}",
+    "skillOverview.turnCount": "已读技能 · {count}",
     "skillOverview.turnReads": "本轮读取 {count} 次",
     "skillOverview.readsFailed": "无法更新读取统计，当前数字可能不是最新。",
     "skillOverview.session": "当前会话",

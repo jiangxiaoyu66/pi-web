@@ -6,7 +6,7 @@ import { Script } from "node:vm";
 import { createJiti } from "jiti";
 import { capacityQuestions, capacityResult } from "../lib/__fixtures__/question-form-capacity.mjs";
 
-const text = readFileSync(new URL("./MiroQuestionForm.tsx", import.meta.url), "utf8");
+const text = readFileSync(new URL("../extensions/ask-user-form/web/MiroQuestionForm.tsx", import.meta.url), "utf8");
 const source = ts.createSourceFile("MiroQuestionForm.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let otherInput;
 let header;

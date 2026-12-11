@@ -1,8 +1,6 @@
-"use client";
-
 import { useEffect, useId, useRef, useState } from "react";
-import { validateQuestionResult, type QuestionForm, type QuestionResult } from "../extensions/ask-user-form/protocol";
-import { MarkdownBody } from "./MarkdownBody";
+import { validateQuestionResult, type QuestionForm, type QuestionResult } from "../protocol";
+import { MarkdownBody } from "./markdown";
 
 type Draft = {
   selected?: number[];
@@ -175,7 +173,7 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inlin
           <button className="submit" type="button" disabled={submitted} onClick={submit}>{submitted ? "提交中…" : "提交答案"}</button>
         </footer>
       </div>}
-      <style jsx>{`
+      <style>{`
         .question-overlay { position: absolute; inset: 0; z-index: 95; padding: 16px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
         .question-overlay.inline { position: static; padding: 0; }
         .inline .question-panel { width: 100%; max-height: none; height: auto; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
@@ -208,11 +206,11 @@ export function MiroQuestionForm({ form, waitingCount, onSubmit, onCancel, inlin
         .question-title { margin-bottom: 10px; font-weight: 600; }
         .description { margin-bottom: 12px; }
         .question-markdown { min-width: 0; overflow-wrap: anywhere; }
-        .question-markdown :global(.markdown-body) { font-size: inherit; }
-        .question-markdown :global(p) { white-space: pre-line; }
-        .question-markdown :global(.markdown-body > :first-child) { margin-top: 0; }
-        .question-markdown :global(.markdown-body > :last-child) { margin-bottom: 0; }
-        .question-markdown :global(h1), .question-markdown :global(h2), .question-markdown :global(h3) { font-size: 1.1em; }
+        .question-markdown .markdown-body { font-size: inherit; }
+        .question-markdown p { white-space: pre-line; }
+        .question-markdown .markdown-body > :first-child { margin-top: 0; }
+        .question-markdown .markdown-body > :last-child { margin-bottom: 0; }
+        .question-markdown h1, .question-markdown h2, .question-markdown h3 { font-size: 1.1em; }
         .choice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; cursor: pointer; min-width: 0; }
         input[type=radio], input[type=checkbox] { flex-shrink: 0; margin-top: 4px; accent-color: var(--accent); }
         input:not([type=radio]):not([type=checkbox]), textarea { display: block; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 5px; padding: 10px; background: var(--bg-panel); color: var(--text); font: inherit; }

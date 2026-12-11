@@ -17,9 +17,33 @@ const compiled = ts.transpileModule(`${process.getText(source)}\nexports.Process
 const output = {};
 new Function("require", "exports", "useState", "useLayoutEffect", "formatTurnDuration", "cacheMissSummaryText", "TRANSCRIPT_NOTICE_WARNING_COLOR", compiled)(require, output, (v) => [v, () => {}], () => {}, () => "1m", () => "", "orange");
 
-test("the per-turn skill action is a sibling of the process toggle, not a nested button", () => {
-  const html = renderToStaticMarkup(React.createElement(output.ProcessDetailsGroup, { messageCount: 3, toolCallCount: 2, skillsAction: React.createElement("button", { "data-turn-skills": "u" }, "Skills 2"), t: (s) => s }, "Details"));
-  assert.match(html, /<\/button><button data-turn-skills="u">Skills 2<\/button>/);
+test("process details no longer duplicate the finished turn's skill action", () => {
+  const html = renderToStaticMarkup(React.createElement(output.ProcessDetailsGroup, { messageCount: 3, toolCallCount: 2, t: (s) => s }, "Details"));
+  assert.doesNotMatch(html, /data-turn-skills/);
+  assert.doesNotMatch(html, /<button[^>]*>(?:(?!<\/button>)[\s\S])*<button/);
+  assert.match(text, /turnSkillsAction: skillsAction/);
+});
+
+const messageSource = ts.createSourceFile("MessageView.tsx", readFileSync(new URL("./MessageView.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let usageExpression;
+function findUsage(node) {
+  if (ts.isJsxExpression(node) && node.getText(messageSource).startsWith("{(stats.length > 0 || turnSkillsAction)")) usageExpression = node;
+  ts.forEachChild(node, findUsage);
+}
+findUsage(messageSource);
+assert.ok(usageExpression, "the actual assistant footer supplies the turn skill action");
+const usageOutput = {};
+const usageCompiled = ts.transpileModule(`function Footer({ stats, isStreaming, turnSkillsAction }) { return <>${usageExpression.getText(messageSource)}</>; } exports.Footer = Footer;`, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
+new Function("require", "exports", "Fragment", "UsagePart", usageCompiled)(require, usageOutput, React.Fragment, ({ part }) => React.createElement("span", null, part));
+
+test("finished skills share the Token/cost footer, including when usage counts are empty", () => {
+  const turnSkillsAction = React.createElement("button", { "data-turn-skills": "u" }, "Skills read · 2");
+  const render = (stats, isStreaming = false) => renderToStaticMarkup(React.createElement(usageOutput.Footer, { stats, isStreaming, turnSkillsAction }));
+  const html = render(["↑100", "$0.01"]);
+  assert.match(html, /↑100[\s\S]*\$0\.01[\s\S]*<span>·<\/span><button data-turn-skills="u">Skills read · 2<\/button>/);
+  assert.match(render([]), /<button data-turn-skills="u">Skills read · 2<\/button>/);
+  assert.doesNotMatch(render([]), /<span>·<\/span>/);
+  assert.equal(render(["↑100"], true), "");
   assert.doesNotMatch(html, /<button[^>]*>(?:(?!<\/button>)[\s\S])*<button/);
 });
 

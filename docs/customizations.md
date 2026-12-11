@@ -28,7 +28,7 @@ Tests: `lib/sidebar-session-filters.test.mjs`, `components/SessionSidebar.test.m
 
 ## 会话技能概览
 
-- 顶部「技能」显示当前分支去重后的技能数；单轮过程统计旁提供本轮入口。面板沿用「工具 / 系统」的顶部下拉布局，左侧按真实来源、目录分组，搜索和范围切换固定，目录与右侧正文独立滚动；右侧复用 Markdown 渲染和现有 IDE 按钮，不提供源码编辑。
+- 顶部「技能」显示当前分支去重后的技能数；本轮结束后，最终回答的 Token / 费用统计行提供「已读技能 · N」入口，运行中不显示独立计数行。面板沿用「工具 / 系统」的顶部下拉布局，左侧按真实来源、目录分组，搜索和范围切换固定，目录与右侧正文独立滚动；右侧复用 Markdown 渲染和现有 IDE 按钮，不提供源码编辑。
 - `lib/session-skill-reads.ts`、`GET /api/sessions/[id]/skills` 从完整分支提取 `read` 对 `SKILL.md` 的调用，不受聊天分页和压缩窗口影响。文件路径用于技能去重，调用 ID 用于读取次数去重，保留跨轮及同轮重复读取；显式失败、已终止且无结果的调用不计入。统计表示读取，不表示完整执行技能。运行时尚未写入 SessionManager 的流式调用暂不计入。
 - `hooks/useSessionSkillReads.ts` 隔离会话/分支切换和迟到结果；`SkillsOverviewPanel` 复用技能目录、正文 API 与目录元数据。历史已读但不再可用的路径保留统计，正文仍受原加载目录白名单约束，不扩大读取权限，不写设置、不启动会话。`AppShell`、`ChatWindow` 接入入口与深层历史跳转，`MessageView` 提供精确工具卡定位。
 - 上游 [PR #1158](https://github.com/agegr/pi-web/pull/1158) 已提供技能正文 API，本次直接复用。2026-12-09 检索 skill usage / skill panel / skill tracking 未确认等价的会话与单轮统计面板；Web 顶栏和过程统计没有扩展插槽，因此只做客户端接入，不改 Pi 扩展协议。上游提供等价概览后可移除。
@@ -38,7 +38,7 @@ Tests: `lib/sidebar-session-filters.test.mjs`, `components/SessionSidebar.test.m
 
 - **用途**：新增 `ask_user_form`，与原 `ask_user_web` 并存；不替换旧工具、不修改原工具规则。AI 可用 `mode: "form" | "wizard"` 选择整组表单或逐题向导，用户可切换模式、前后跳题且保留答案。支持单选、多选、单行、多行、是/否、内联其他、题数及已答计数、必答校验；标题、说明、选项复用 Markdown 渲染，普通段落换行保留。
 - **接入（v0.21.0）**：扩展通过官方 ADR 0008 的 `pi-web/v1/tool-card` 注册 `web/card.mjs`，在 `ctx.ui.custom()` 工厂内同步 `claim-ui`，答案由官方 `done(value)` 返回并重新校验。`ChatWindow` 已移除本工具专属解析，通用 ANSI/custom 生命周期保留。私有 frame 是临时 UI 输出，不是持久化会话格式，因此不保留旧 frame 回退。
-- **浏览器模块**：`node extensions/ask-user-form/build-card.mjs` 只重打扩展单文件，不构建 Next。复用原 React 表单与共享校验，Markdown 使用无宿主依赖的安全渲染；React、Markdown 和样式全部打入扩展目录内的模块，沙箱内无外部导入或网络请求。复用仓库的 GFM 邮箱正则兼容修复以支持 Safari 16.2。
+- **浏览器模块**：`node extensions/ask-user-form/build-card.mjs` 只重打扩展单文件，不构建 Next。表单组件及样式位于 `extensions/ask-user-form/web/MiroQuestionForm.tsx`；Markdown 渲染、JSON 容量检查、Safari 16.2 的 GFM 邮箱兼容 loader 和构建依赖声明均收在插件目录，不引用主项目的 `components/` 或 `lib/`。构建仍使用 Next 包内的 webpack，但不依赖 Pi Web 源码；React、Markdown 和样式全部打入 `web/card.mjs`，沙箱内无外部导入或网络请求。容量检查与宿主的 128 Ki 协议上限保持一致，宿主仍独立校验。
 - **结果与回退**：仍返回 `{ answers, notes: {}, skipped }`；多选返回 `string[]`，内联其他作为字符串/数组项，明确“均不选择”返回 `[]`，未答则 skipped；confirm 不预选，明确否为 `false`。`required` 默认为 false。取消整组不提交部分答案；无 UI 不虚构默认值。普通 RPC 使用标准逐题交互；`tui` 模式先打开可被 Web 卡片接管的 custom，CLI/卡片加载失败时可按 C 明确切回标准逐题交互、Esc 取消。Stop 异常继续抛出，不因取消或 Stop 再弹向导。未提交草稿仅在当前组件内保留，刷新会丢失；多行 placeholder 是提示，不是默认答案。
 - **体验**：将整个 `extensions/ask-user-form/` 目录放入 agent 的 `extensions/`，在新会话或空闲会话 `/reload` 后使用。开发网页为 `http://127.0.0.1:30142/`，输入 `/ask-user-form-demo` 或 `/ask-user-form-demo wizard`。演示不调用模型、不执行提交/发布等操作；为便于查看，将演示结果写成当前会话的 custom 消息。本次未更新或重启 30141 稳定版。用户已确认最新布局：五题型、官方 iframe、外层唯一标题、固定取消/提交与进度模式栏、中间题目独立滚动；此确认不代表全部上游功能或其他端到端项目已验收。
 - **通用卡片唯一的 Fork 协议差异**：沿用官方 v1 消息和生命周期，将答案、命令卡片消息及 props 的通用容量从 64 Ki 提升到 128 Ki UTF-16 码元，按 `JSON.stringify(payload).length` 计量（含 JSON 转义，不含消息外壳）。表单服务端仍独立执行原 128 Ki 总量和每字段校验；超限保留草稿、不发送、不生成授权。

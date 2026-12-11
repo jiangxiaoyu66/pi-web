@@ -260,7 +260,7 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, skillsAction, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; skillsAction?: ReactNode; children: ReactNode; t: Translate }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
@@ -308,7 +308,6 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
           {cacheMissText && <span style={{ color: TRANSCRIPT_NOTICE_WARNING_COLOR }}>{` · ${cacheMissText}`}</span>}
         </span>
       </button>
-      {skillsAction}
       </div>
       {(expanded || reveal) && (
         <div style={{ marginTop: 8 }}>
@@ -1198,7 +1197,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
               };
 
-              const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; withNotices?: boolean } = {}): ReactNode => {
+              const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean; turnDurationMs?: number; turnSkillsAction?: ReactNode; withNotices?: boolean } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 if (isHiddenCustomMessage(msg)) return null;
@@ -1248,6 +1247,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     sessionId={session?.id ?? sessionIdRef.current ?? undefined}
                     writtenFiles={options.writtenFiles}
                     turnDurationMs={options.turnDurationMs}
+                    turnSkillsAction={options.turnSkillsAction}
                     onCompact={options.recoverTruncation ? handleCompact : undefined}
                     isCompacting={options.recoverTruncation ? isCompacting : undefined}
                     compactError={options.recoverTruncation ? compactError : undefined}
@@ -1290,7 +1290,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   <button key={`skills-${messageKeys[groupStartIdx]}`} type="button" data-turn-skills={skillTurnEntryId}
                     onClick={() => onOpenTurnSkills(skillTurnEntryId)}
                     title={t("skillOverview.turnReads", { count: turnReads.length })}
-                    style={{ border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", padding: "2px 0", fontSize: 12, flexShrink: 0 }}>
+                    style={{ border: "none", background: "transparent", color: "inherit", cursor: "pointer", padding: 0, font: "inherit", whiteSpace: "nowrap" }}>
                     {t("skillOverview.turnCount", { count: skillCount })}
                   </button>
                 ) : null;
@@ -1300,7 +1300,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
                   }
-                  if (skillsAction) rendered.push(skillsAction);
                   idx = endIdx;
                   continue;
                 }
@@ -1310,7 +1309,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   for (let renderIdx = groupStartIdx; renderIdx < endIdx; renderIdx++) {
                     rendered.push(renderMessage(renderIdx));
                   }
-                  if (skillsAction) rendered.push(skillsAction);
                   idx = endIdx;
                   continue;
                 }
@@ -1381,7 +1379,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                           would otherwise stay open once its answer shows up, e.g. when
                           switching between an answered and an unanswered leaf of the same
                           turn. Manual toggles survive every other re-render. */}
-                      <ProcessDetailsGroup key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} skillsAction={skillsAction} t={t}>
+                      <ProcessDetailsGroup key={answered ? "answered" : "unanswered"} messageCount={processMessageCount} toolCallCount={processToolCount} durationMs={turnDurationMs} cost={sumCost(foldedMessages)} cacheMisses={summarizeCacheMisses(foldedMessages)} defaultExpanded={!answered} reveal={revealProcess} t={t}>
                         {processViews}
                       </ProcessDetailsGroup>
                     </div>,
@@ -1406,6 +1404,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     writtenFiles,
                     // Without process details the turn's time goes under the answer.
                     turnDurationMs: processViews.length === 0 ? turnDurationMs : undefined,
+                    turnSkillsAction: skillsAction,
                     recoverTruncation: endIdx === messages.length && !isStreaming && !hasAssistantAnswer(finalAnswerMessage),
                   }));
                 }

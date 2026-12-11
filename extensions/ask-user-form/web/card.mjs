@@ -17937,7 +17937,7 @@ __webpack_require__.d(constructs_namespaceObject, {
 var jsx_runtime = __webpack_require__(848);
 // EXTERNAL MODULE: ./node_modules/react-dom/client.js
 var client = __webpack_require__(338);
-;// ./lib/web-card-json.ts
+;// ./extensions/ask-user-form/web/card-json.ts
 // Miro fork: keep the official v1 protocol, but allow 128 Ki UTF-16 code units
 // of serialized JSON payload (not transport envelope or UTF-8 bytes).
 const WEB_CARD_MAX_MESSAGE_CHARS = 128 * 1024;
@@ -44285,8 +44285,7 @@ function MarkdownBody({ children }) {
             }, children: children }) });
 }
 
-;// ./components/MiroQuestionForm.tsx
-"use client";
+;// ./extensions/ask-user-form/web/MiroQuestionForm.tsx
 
 
 

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
-// Reuse the installed compiler; this builds only the extension module, never .next.
+// Build only the extension module; Next supplies webpack but never builds .next.
 const { webpack } = require("next/dist/compiled/webpack/webpack");
 const dir = fileURLToPath(new URL(".", import.meta.url));
 await new Promise((resolve, reject) => webpack({
@@ -13,7 +13,7 @@ await new Promise((resolve, reject) => webpack({
   resolve: { extensions: [".tsx", ".ts", ".js", ".mjs"] },
   module: { rules: [
     { test: /\.tsx?$/, use: `${dir}web/loader.cjs` },
-    { test: /mdast-util-gfm-autolink-literal[\\/]lib[\\/]index\.js$/, use: fileURLToPath(new URL("../../lib/gfm-autolink-email-loader.cjs", import.meta.url)) },
+    { test: /mdast-util-gfm-autolink-literal[\\/]lib[\\/]index\.js$/, use: fileURLToPath(new URL("./web/gfm-autolink-email-loader.cjs", import.meta.url)) },
   ] },
   optimization: { minimize: false, splitChunks: false, runtimeChunk: false },
   performance: false,

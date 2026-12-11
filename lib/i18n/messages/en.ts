@@ -1915,7 +1915,7 @@ export const forkMessages = {
   "skills.reloadHint": "Applies to new sessions or after /reload.",
   "skills.notLoaded": "Currently not loaded",
     "skillOverview.toolbar": "Skills · {count} in this session",
-    "skillOverview.turnCount": "Skills {count}",
+    "skillOverview.turnCount": "Skills read · {count}",
     "skillOverview.turnReads": "Read {count} times this turn",
     "skillOverview.readsFailed": "Could not update read statistics. Counts may be out of date.",
     "skillOverview.session": "Current session",

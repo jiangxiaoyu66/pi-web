@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { serializeWebCardValue, WEB_CARD_MAX_MESSAGE_CHARS } from "../../../lib/web-card-json";
-import { MiroQuestionForm } from "../../../components/MiroQuestionForm";
+import { serializeWebCardValue, WEB_CARD_MAX_MESSAGE_CHARS } from "./card-json";
+import { MiroQuestionForm } from "./MiroQuestionForm";
 import { validateQuestionForm, type QuestionForm } from "../protocol";
 
 type Card = {

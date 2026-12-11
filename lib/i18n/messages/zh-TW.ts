@@ -6,7 +6,7 @@ export const zhTWLocale: LocalePlugin = {
   label: "繁體中文",
   messages: {
     "skillOverview.toolbar": "技能 · 本工作階段 {count} 個",
-    "skillOverview.turnCount": "技能 {count}",
+    "skillOverview.turnCount": "已讀技能 · {count}",
     "skillOverview.turnReads": "本輪讀取 {count} 次",
     "skillOverview.readsFailed": "無法更新讀取統計，目前數字可能不是最新。",
     "skillOverview.session": "目前工作階段",
