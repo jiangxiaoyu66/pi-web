@@ -58,6 +58,11 @@ export function withSafeModelLoadFailure(data: ModelsData): ModelsData {
   return { ...data, modelError: SAFE_MODEL_LOAD_FAILURE_MESSAGE };
 }
 
+export function peekModelsCache(cwd: string): ModelsData | undefined {
+  const entry = getModelsCacheState().entries.get(cwd);
+  return entry && entry.expiresAt > Date.now() ? entry.data : undefined;
+}
+
 export function loadModelsWithCache(cwd: string, loader: () => Promise<ModelsData>): Promise<ModelsData> {
   const state = getModelsCacheState();
   const cached = state.entries.get(cwd);

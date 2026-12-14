@@ -356,6 +356,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [streamingStore] = useState(createStreamingStore);
   const dispatch = streamingStore.dispatch;
   const [agentRunning, setAgentRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stopPendingRef = useRef(false);
+  const cancelPendingPrompt = useRef<(() => void) | null>(null);
+  const cancelPendingBash = useRef<(() => void) | null>(null);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
   const [toolPreset, setToolPreset] = useState<ToolPreset>(CONFIGURED_TOOL_PRESET);
@@ -458,7 +462,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
     newSessionModelOverrideRef, thinkingLevelOverrideRef,
     setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
-    loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
+    loadModels, requestModelCatalog, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   } = useSessionModels({
     isNew,
     session,
@@ -536,6 +540,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEventStreamGrace, scheduleEventStreamClose, withSessionStartStream,
   } = useSessionEventStream({
     selectedSessionId: session?.id,
+    deferUntilLive: opts.sessionRunning === false,
     idle: !agentRunning && !bashRunning && !isCompacting && openExtensionUiCount === 0,
     sessionIdRef,
     sessionPropIdRef,
@@ -1861,12 +1866,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
     let sentSessionId: string | null = null;
     let promptRequestStarted = false;
+    // Stop can arrive before an id or a ready stream exists. There is no
+    // server prompt to abort yet; withdraw it before either POST can run.
+    let withdrawn = false;
+    cancelPendingPrompt.current = () => {
+      withdrawn = true;
+      cancelPendingPrompt.current = null;
+      dropOptimisticUserMessage();
+      restoreSubmission(message, images, composerDraftKey);
+      rpcPromptPendingRef.current = false;
+      agentRunningRef.current = false;
+      setAgentRunning(false);
+      setAgentPhase(null);
+      dispatch({ type: "end" });
+    };
 
     try {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
         const existingSid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
+        if (withdrawn) return;
         const sid = existingSid ?? await ensureNewSession();
+        if (withdrawn) return;
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
@@ -1879,11 +1900,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Switching sessions unmounts this composer and closes its stream. The
         // prompt still goes out, so the new session runs and gets its sidebar
         // row instead of losing the submitted text (#1146).
+        if (withdrawn) return;
         if (sessionHookMountedRef.current) {
           await ensureEventsConnected(sid).catch((error) => {
             if (sessionHookMountedRef.current) throw error;
           });
         }
+        if (withdrawn) return;
+        cancelPendingPrompt.current = null;
         promptRequestStarted = true;
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(sid, {
           type: "prompt",
@@ -1895,6 +1919,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else if (session) {
         sentSessionId = session.id;
         await ensureEventsConnected(session.id);
+        if (withdrawn) return;
+        cancelPendingPrompt.current = null;
         promptRequestStarted = true;
         const queuedAck = await sendAgentCommand<{ queued?: boolean }>(session.id, {
           type: "prompt",
@@ -1910,6 +1936,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         void waitForPromptSettlement(sentSessionId, promptRunId);
       }
     } catch (e) {
+      if (withdrawn) return;
+      if (!promptRequestStarted) cancelPendingPrompt.current = null;
       console.error("Failed to send message:", e);
       const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
       // A transport/proxy failure after dispatch is ambiguous: the server may
@@ -1968,13 +1996,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setPendingBash({ command, excludeFromContext, startedAt });
     setBashRunning(true);
     let deferred: PendingBash | null = null;
+    let withdrawn = false;
+    cancelPendingBash.current = () => {
+      withdrawn = true;
+      cancelPendingBash.current = null;
+      bashRunningRef.current = false;
+      setPendingBash(null);
+      setBashRunning(false);
+      restoreSubmission(inputText, undefined, composerDraftKey);
+    };
     try {
       const sid = sessionIdRef.current ?? session?.id ?? await ensureNewSession();
+      if (withdrawn) return;
       if (!sid) throw new Error("Unable to create a session for the shell command");
       // A `user_bash` handler's dialog (ctx.ui.confirm…) reaches the page only
       // through the stream, which a fresh composer has not opened yet. The
       // output streams through it too; without one it comes at the end.
       await ensureEventsConnected(sid).catch(() => {});
+      if (withdrawn) return;
+      cancelPendingBash.current = null;
       const result = await sendAgentCommand<PendingBash["result"]>(sid, {
         type: "bash",
         command,
@@ -1990,6 +2030,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         promoteNewSession(1, inputText);
       }
     } catch (e) {
+      if (withdrawn) return;
       console.error("Failed to execute shell command:", e);
       // A handler's error showed already, as the runner's extension_error.
       if (!(e instanceof AgentCommandError && e.code === EXTENSION_REPORTED_CODE)) {
@@ -1997,12 +2038,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       restoreSubmission(inputText, undefined, composerDraftKey);
     } finally {
-      bashRunningRef.current = false;
-      setPendingBash(deferred);
-      setBashRunning(false);
-      const idleRead = idleReadAfterBashRef.current;
-      idleReadAfterBashRef.current = null;
-      if (idleRead) idleMessageReadsRef.current?.(idleRead);
+      if (!withdrawn) {
+        cancelPendingBash.current = null;
+        bashRunningRef.current = false;
+        setPendingBash(deferred);
+        setBashRunning(false);
+        const idleRead = idleReadAfterBashRef.current;
+        idleReadAfterBashRef.current = null;
+        if (idleRead) idleMessageReadsRef.current?.(idleRead);
+      }
     }
   }, [addNotice, composerDraftKey, ensureEventsConnected, ensureNewSession, loadSession, promoteNewSession, restoreSubmission, session]);
   executeBashRef.current = executeBash;
@@ -2027,18 +2071,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [composerDraftKey, opts.chatInputRef, restoreSubmission]);
 
   const handleAbort = useCallback(async () => {
+    const shell = bashRunningRef.current && !agentRunningRef.current;
+    const withdraw = shell ? cancelPendingBash.current : cancelPendingPrompt.current;
+    if (withdraw) return withdraw();
     const sid = sessionIdRef.current;
-    if (!sid) return;
-    // Beside a run, Stop stops the run first, as Esc does in pi's TUI; the command next.
-    if (bashRunningRef.current && !agentRunningRef.current) {
-      try {
-        await sendAgentCommand(sid, { type: "abort_bash" });
-      } catch (e) {
-        console.error("Failed to abort bash:", e);
-      }
-      return;
-    }
+    if (!sid || stopPendingRef.current) return;
+    stopPendingRef.current = true;
+    setStopping(true);
     try {
+      if (shell) {
+        await sendAgentCommand(sid, { type: "abort_bash" });
+        return;
+      }
       // Stop takes the queued messages back for the composer, as Esc does in pi's TUI,
       // with the prompts parked behind a compaction (and their images), as Recall does.
       const recalled = await sendAgentCommand<RecalledPrompts | null>(sid, { type: "abort" });
@@ -2047,8 +2091,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       restoreRecalledPrompts(recalled);
     } catch (e) {
       console.error("Failed to abort:", e);
+      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      stopPendingRef.current = false;
+      setStopping(false);
     }
-  }, [restoreRecalledPrompts]);
+  }, [addNotice, restoreRecalledPrompts]);
 
   /** `draft` is what the new session's composer starts with: the forked message, as pi's /fork leaves it in the editor. */
   const handleFork = useCallback(async (entryId: string, draft?: ChatDraft) => {
@@ -2484,6 +2532,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // mount and a hidden page's return show it the same way.
   const applyLoadedAgentState = useCallback((sid: string, agentState: LoadedAgentState | null) => {
     if (agentState?.running) {
+      maintainEventsConnected(sid);
       loadTools(sid);
       if (agentState.state?.isStreaming || agentState.state?.isPromptRunning) {
         sdkAgentActiveRef.current = Boolean(agentState.state.isStreaming);
@@ -2508,7 +2557,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       applyExtensionDisplays(agentState.state);
       if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
     }
-  }, [applyExtensionDisplays, dispatch, loadTools, waitForBashSettlement, waitForPromptSettlement]);
+  }, [applyExtensionDisplays, dispatch, loadTools, maintainEventsConnected, waitForBashSettlement, waitForPromptSettlement]);
 
   // A released stream opened again (useSessionEventStream): read what it missed,
   // shown as the mount shows it.
@@ -2684,7 +2733,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Refs
     sessionIdRef, agentRunningRef,
     // Actions
-    handleSend, handleAbort, startSideChat, handleFork, forkIntoCwd, handleNavigate, handleModelChange,
+    handleSend, handleAbort, stopping, startSideChat, handleFork, forkIntoCwd, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     handleRecallQueue,
@@ -2694,7 +2743,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEdit: editEntryId ? cancelEdit : undefined,
     addNotice,
     setNoticePaused,
-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
+    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, requestModelCatalog, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
     dispatch, setAgentRunning, setForkingEntryId,
     bashRunning, pendingBash,
     // Subscriptions

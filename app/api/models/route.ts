@@ -5,6 +5,7 @@ import { createAgentSessionServices, getAgentDir, type SettingsManager } from "@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
   loadModelsWithCache,
+  peekModelsCache,
   withModelRuntimeError,
   withSafeModelLoadFailure,
   type ModelsData,
@@ -143,7 +144,10 @@ export async function GET(req: Request) {
 
   try {
     const cacheKey = scopeAll ? `${cwd}#all` : cwd;
-    const data = await loadModelsWithCache(cacheKey, () => loadModels(cwd, scopeAll));
+    // History needs the cwd check, not a cold import of every extension.
+    const data = url.searchParams.get("cached") === "1"
+      ? peekModelsCache(cacheKey) ?? EMPTY_MODELS
+      : await loadModelsWithCache(cacheKey, () => loadModels(cwd, scopeAll));
     return Response.json(missingCwd ? { ...data, missingCwd } : data);
   } catch {
     const data = withSafeModelLoadFailure(EMPTY_MODELS);

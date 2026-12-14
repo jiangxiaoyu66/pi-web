@@ -46,12 +46,23 @@ export function agentStatusUrl(sessionId: string): string {
   return `/api/agent/${encodeURIComponent(sessionId)}?systemPrompt=0`;
 }
 
+// A command can start a cold wrapper and open an extension dialog. Attach
+// selected views before dispatch, without waking a wrapper just to browse it.
+const commandListeners = new Set<(sessionId: string) => void>();
+export function onAgentCommand(listener: (sessionId: string) => void) {
+  commandListeners.add(listener);
+  return () => { commandListeners.delete(listener); };
+}
+
 export async function sendAgentCommand<T = unknown>(
   sessionId: string,
   command: Record<string, unknown>,
   options?: { signal?: AbortSignal },
 ): Promise<T> {
+  const stopping = command.type === "abort" || command.type === "abort_bash";
+  if (!stopping) for (const listener of commandListeners) listener(sessionId);
   const res = await fetch(`/api/agent/${encodeURIComponent(sessionId)}`, {
+    ...(stopping ? { priority: "high" as const } : {}),
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(command),

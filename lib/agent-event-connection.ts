@@ -84,6 +84,10 @@ export class AgentEventConnection {
     if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
   }
 
+  tracks(sessionId: string): boolean {
+    return this.current?.sessionId === sessionId || this.retry?.sessionId === sessionId;
+  }
+
   /** What the connection holds now, as a plain copy. Reads fields only: it opens, closes and arms nothing. */
   snapshot(): DebugEventConnectionSnapshot {
     const connection = this.current;

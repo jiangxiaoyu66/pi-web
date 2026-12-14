@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { onAgentCommand } from "@/lib/agent-client";
 import type { AgentWireEvent } from "@/lib/agent-events";
 import {
   AgentEventConnection,
@@ -13,7 +14,7 @@ import { pageId, peekPageId, trackEventSource } from "@/lib/page-debug";
 import { HIDDEN_PAGE_GRACE_MS } from "@/hooks/usePageHidden";
 
 // A session's event stream in the page, and the lease that keeps the session
-// alive: when the stream opens and closes (the selected session's always, a
+// alive: when the stream opens and closes (a selected live session, a
 // session left mid-run until its grace ends, a hidden page's idle one let go
 // of), the lease renewals, and the debug panel's view of both. The session hook
 // handles the events and reads what a reopened stream missed.
@@ -41,6 +42,7 @@ export type EventStreamGraceCheck = "keep" | "poll" | "close";
 export interface UseSessionEventStreamOptions {
   /** The session the page has selected (`session?.id`). */
   selectedSessionId: string | null | undefined;
+  deferUntilLive?: boolean;
   /** Nothing under way in the page: no run, `!` command, compaction or open extension UI. */
   idle: boolean;
   /** The session the page acts on: the selected one, or a fresh composer's. */
@@ -155,9 +157,8 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     eventConnectionRef.current!.maintain(sid);
   }, []);
 
-  // Keep the selected session's stream open even while its agent is idle. The
-  // session itself stays alive on the page's lease renewals (below), which stop
-  // if the browser disappears.
+  // Selecting history must not boot an agent. A live state read, a running
+  // snapshot or the first local command attaches it until deselection.
   useEffect(() => {
     const sid = selectedSessionId;
     if (!sid) return;
@@ -168,14 +169,25 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     // and the selected session never opens its event stream.
     sessionHookMountedRef.current = true;
     releasedRef.current = false;
-    maintainEventsConnected(sid);
+    const unsubscribe = onAgentCommand((target) => {
+      if (target === sid && !releasedRef.current && !eventConnectionRef.current?.tracks(sid)) {
+        maintainEventsConnected(sid);
+      }
+    });
     return () => {
+      unsubscribe();
       // Read at cleanup, not at mount: once the one connection serves another
       // session, closing it would cut that session's stream.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       if (sessionIdRef.current === sid) eventConnectionRef.current?.close("deselected");
     };
   }, [maintainEventsConnected, selectedSessionId, sessionHookMountedRef, sessionIdRef]);
+
+  useEffect(() => {
+    if (selectedSessionId && !options.deferUntilLive && !releasedRef.current) {
+      maintainEventsConnected(selectedSessionId);
+    }
+  }, [maintainEventsConnected, selectedSessionId, options.deferUntilLive]);
 
   // A session left mid-run (the page moved to a fresh composer) keeps its stream
   // for EVENT_STREAM_IDLE_GRACE_MS after the run, for extension follow-ups; then
@@ -315,6 +327,7 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
       !disposed
       && document.visibilityState === "hidden"
       && !releasedRef.current
+      && eventConnectionRef.current?.tracks(sid)
       && sessionIdRef.current === sid
       && sessionPropIdRef.current === sid
       && !agentRunningRef.current

@@ -8,6 +8,12 @@
 
 接入：`ExtensionCustomPanel`、`hooks/useResizablePanel.ts`、`app/globals.css`。复用宿主现有分栏缩放，不增加插件 API、协议字段或设置项；扩展本身无法调整外层宿主容器。2026-12-11 检索到相关 [#947](https://github.com/agegr/pi-web/issues/947) 和未合并的移动弹窗 [#1212](https://github.com/agegr/pi-web/pull/1212)，未确认存在等价已发布的浮动卡片调宽能力；上游提供后可移除此接入。回归：`hooks/useResizablePanel.test.mjs`，并在 30142 真实表单验证宽高拖拽、草稿保留、关闭重开与整页刷新记忆、条件重置按钮、键盘、收起展开及窄屏边界；截图位于 `.pi/artifacts/extension-panel-resize/`。生产包尚未核验。
 
+## 浏览历史不启动 Agent，停止可撤回未发送的请求
+
+[上游 #737](https://github.com/agegr/pi-web/pull/737) 串行加载扩展，但不能阻止浏览历史时触发初始化。`useSessionEventStream` 仅在运行状态、已有实例或用户命令需要时连接；`useSessionCatalog` 前台每秒刷新状态。`useSessionModels` 浏览时仅检查目录和缓存，打开模型或推理菜单时再加载完整目录。这些请求由 Web 客户端发起，扩展无法拦截。
+
+`useAgentSession` 在提交前停止时恢复草稿，提交后仍等实际中断，`ChatInput` 显示等待状态。回归见 `hooks/{session-event-stream,hidden-page-stream,model-loading,bash-command,send-recovery}.test.mjs`；手测跨项目切换、启动中撤回和运行中停止。上游提供等价的延迟加载和取消机制后移除对应改动。
+
 ## 会话切换优先加载正文并复用预取
 
 `lib/session-view-prefetch.ts` 的预取沿用挂载读取的 `force=1` 磁盘新鲜度检查；本次导航可一次接用进行中或刚完成的完整响应，不再重复请求同一份历史。消费或导航变化后清理，后续挂载仍校验新鲜度；失败预取走正式读取与错误提示，已有分页缓存保持原逻辑。

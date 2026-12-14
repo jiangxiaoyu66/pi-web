@@ -10,7 +10,7 @@ import { isRunningSnapshot, type SessionFilterAvailability } from "@/lib/sidebar
 // the list when the server's version moves. The sidebar builds its tree, unread
 // markers and completion notices on top of what this hook reports.
 
-export const RUNNING_SESSIONS_POLL_MS = 2500;
+export const RUNNING_SESSIONS_POLL_MS = 1_000;
 const SESSION_DETAILS_HYDRATION_DELAY_MS = 750;
 // How long the running poll leaves an unknown list version to the first summary (a cold disk).
 const INITIAL_SUMMARY_WAIT_MS = 15_000;

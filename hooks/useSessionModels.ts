@@ -282,13 +282,17 @@ export function useSessionModels(options: SessionModelsOptions) {
     }
   }, [addNotice, currentModelOverride, isNew, loadSession, setNewSessionModel, syncLiveModel, agentRunningRef, bashRunningRef, ensuringNewSessionRef, sessionHookMountedRef, sessionIdRef, setDefaultThinkingLevel]);
 
-  const loadModels = useCallback(async (signal?: AbortSignal) => {
+  const [catalogRequested, setCatalogRequested] = useState(false);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const requestModelCatalog = useCallback(() => setCatalogRequested(true), []);
+  const loadModels = useCallback(async (signal?: AbortSignal, cachedOnly = false) => {
     const modelCwd = newSessionCwd ?? session?.cwd ?? "";
     const modelsUrl = modelCwd ? `/api/models?cwd=${encodeURIComponent(modelCwd)}` : "/api/models";
     let d: ModelsResponse;
     let cwdGone: string | null = null;
     try {
-      const res = await fetch(modelsUrl, signal ? { signal } : undefined);
+      const url = cachedOnly ? `${modelsUrl}${modelCwd ? "&" : "?"}cached=1` : modelsUrl;
+      const res = await fetch(url, signal ? { signal } : undefined);
       if (!res.ok) {
         let detail = "";
         try {
@@ -314,6 +318,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       throw e;
     }
     setModelsMissingCwd(typeof d.missingCwd === "string" && d.missingCwd ? d.missingCwd : null);
+    setCatalogLoaded(!cachedOnly || Boolean(d.modelList?.length));
     setModelNames(d.models);
     setModelError(d.modelError ?? null);
     setModelScopeWarnings(d.modelScopeWarnings ?? []);
@@ -490,7 +495,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     (async () => {
       for (let attempt = 0; ; attempt++) {
         try {
-          await loadModels(controller.signal);
+          await loadModels(controller.signal, !isNew && !catalogRequested);
           return;
         } catch (e) {
           if (controller.signal.aborted) return;
@@ -502,7 +507,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       }
     })();
     return () => controller.abort();
-  }, [deferInitialRead, loadModels, modelsRefreshKey]);
+  }, [catalogRequested, deferInitialRead, isNew, loadModels, modelsRefreshKey]);
 
   return {
     modelNames, modelList, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
@@ -510,6 +515,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
     newSessionModelOverrideRef, thinkingLevelOverrideRef,
     setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
-    loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
+    loadModels, requestModelCatalog: catalogLoaded || modelError ? undefined : requestModelCatalog,
+    loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   };
 }
