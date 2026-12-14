@@ -394,6 +394,7 @@ export function AppShell() {
   // `/side <prompt>`: the text that seeds the side chat's composer, until its panel consumes it.
   const [sideChatPrompts, setSideChatPrompts] = useState<Record<string, string>>({});
   const topBarRef = useRef<HTMLDivElement>(null);
+  const [dockToolbar, setDockToolbar] = useState<HTMLDivElement | null>(null);
   const mobileToolbarRef = useRef<HTMLDivElement>(null);
   // The main chat's side of the toolbar (lib/chat-toolbar-feed.ts): branches, system prompt and
   // tools, session stats and context usage, and the chat's actions. Read only while it belongs
@@ -2390,6 +2391,7 @@ export function AppShell() {
             {skillReadsState && skillReadsState.sessionId === selectedSession?.id && skillReadsState.error ? "!" : skillReadsState?.loading && skillReads.length === 0 ? "…" : skillCount}
           </span>
         </button>
+        <div ref={setDockToolbar} style={{ display: "flex" }} />
       </div>
     );
   };
@@ -3121,6 +3123,7 @@ export function AppShell() {
               chatInputRef={chatInputRef}
               onComposerReady={handleComposerReady}
               onHistoryReady={handleHistoryReady}
+              dockToolbar={dockToolbar}
               onToolbarFeed={handleToolbarFeed}
               onLongLivedUiFeed={setLongLivedUiFeed}
               onSkillReadsChange={handleSkillReadsChange}

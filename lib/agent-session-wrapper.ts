@@ -33,6 +33,7 @@ import { hasActiveSessionLivenessProvider } from "./session-liveness";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types";
 import type { ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types";
+import { WebDocks } from "./web-docks";
 import { WebPluginHost } from "./web-plugins";
 import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
 import { hasSideMetadata } from "./side-session";
@@ -354,6 +355,7 @@ export class AgentSessionWrapper {
   private pendingParallelToolCalls = new Set<string>();
   /** Extension dialogs, custom UIs, widgets, statuses and web cards (`lib/extension-ui-host.ts`). */
   readonly ui: ExtensionUiHost;
+  readonly docks: WebDocks;
   private pendingPromptCount = 0;
   /** Prompts that reached send() and wait on the extensions or their admission, not counted yet. */
   private arrivingPromptCount = 0;
@@ -430,6 +432,8 @@ export class AgentSessionWrapper {
   ) {
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.chatOnly = options.chatOnly ?? false;
+    this.docks = new WebDocks(options.webPlugins, (name) =>
+      this.extensionCommandCandidates().find((command) => command.name === name)?.sourceInfo);
     this.ui = new ExtensionUiHost({
       sessionId: () => this.sessionId,
       cwd: () => this.cwd,
@@ -1074,6 +1078,7 @@ export class AgentSessionWrapper {
           shutdownHandler?: () => void;
           onError?: (error: { extensionPath: string; event: string; error: string }) => void;
         }) => Promise<void>;
+        this.docks.beginRegistration();
         await bindExtensions.call(this.inner, {
           uiContext,
           mode: EXTENSION_MODE,
@@ -1089,6 +1094,7 @@ export class AgentSessionWrapper {
             error: error.error,
           }),
         });
+        this.docks.endRegistration();
       } else {
         this.inner.extensionRunner.setUIContext?.(uiContext, EXTENSION_MODE);
       }
@@ -1099,6 +1105,7 @@ export class AgentSessionWrapper {
       this.ui.rememberCwdWebCards();
       console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
+      this.docks.clear();
       this.extensionBindingError = err;
       throw err;
     }).finally(() => {
@@ -2159,6 +2166,22 @@ export class AgentSessionWrapper {
   }
 
   /** `reload` (`/reload`): reloads the session's resources and extensions. */
+  private async reloadExtensions(beforeSessionStart?: () => void): Promise<void> {
+    this.docks.clear();
+    try {
+      await this.inner.reload({
+        beforeSessionStart: () => {
+          beforeSessionStart?.();
+          this.docks.beginRegistration();
+        },
+      });
+      this.docks.endRegistration();
+    } catch (error) {
+      this.docks.clear();
+      throw error;
+    }
+  }
+
   private async runReload(): Promise<unknown> {
     // A reload invalidates the extension ctx the running turn still holds,
     // and the turn dies at its next extension hook (#1172). pi refuses too.
@@ -2172,7 +2195,7 @@ export class AgentSessionWrapper {
     this.ui.resetExtensionWidgetsForReload();
     this.ui.resetExtensionFrames();
     this.syncProjectTrust();
-    await this.inner.reload();
+    await this.reloadExtensions();
     this.reportReloadIssues();
     // pi rebuilds from the tools active before, then extensions adjust them as they start
     // again; carry that result so a tool one switched off during reload stays off.
@@ -2259,6 +2282,7 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    this.docks.clear();
     this.closingAt ??= Date.now();
     this.disposeMcpHost();
     // Tell attached SSE listeners to drop this instance so the browser
@@ -2432,10 +2456,8 @@ export class AgentSessionWrapper {
         this.ui.resetExtensionWidgetsForReload();
         this.ui.resetExtensionFrames();
         this.syncProjectTrust();
-        await this.inner.reload({
-          beforeSessionStart: () => {
-            this.inner.extensionRunner.setUIContext?.(this.ui.createExtensionUiContext(), EXTENSION_MODE);
-          },
+        await this.reloadExtensions(() => {
+          this.inner.extensionRunner.setUIContext?.(this.ui.createExtensionUiContext(), EXTENSION_MODE);
         });
         this.reportReloadIssues();
         this.ui.rememberCwdWebCards();

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { serializeWebCardValue } from "@/lib/web-card-json";
 import { getLiveRpcSession } from "@/lib/rpc-manager";
 import { isWebCardToolName, readWebCardModule, recalledWebCards, type WebCard, type WebCardModuleRef } from "@/lib/web-plugins";
 
@@ -21,6 +22,18 @@ function sessionCards(sessionId: string | null, cwd: string | null): Map<string,
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const dockId = url.searchParams.get("dock");
+  if (dockId !== null || url.searchParams.get("docks") === "1") {
+    const session = url.searchParams.get("session");
+    const live = session ? getLiveRpcSession(session) : undefined;
+    if (dockId !== null) {
+      const card = live?.docks?.find(dockId);
+      return card ? moduleResponse(card.module) : missingDock();
+    }
+    // The event stream can connect before asynchronous session_start handlers finish.
+    if (live?.docks) await live.waitForStateRead();
+    return dockList(session ? getLiveRpcSession(session)?.docks?.list() : undefined);
+  }
   const requestId = url.searchParams.get("request");
   if (requestId !== null) {
     const sessionId = url.searchParams.get("session");
@@ -43,6 +56,35 @@ export async function GET(request: Request) {
   const card = isWebCardToolName(tool) ? cards.get(tool) : undefined;
   if (!card) return NextResponse.json({ error: "No card for this tool" }, { status: 404 });
   return moduleResponse(card);
+}
+
+function dockList(docks: unknown[] = []) {
+  return NextResponse.json({ docks }, { headers: { "Cache-Control": "no-store" } });
+}
+
+function missingDock() {
+  return NextResponse.json({ error: "Dock card not found" }, { status: 404 });
+}
+
+export async function POST(request: Request) {
+  const body = await request.json().catch(() => null);
+  const { session, id, message } = body ?? {};
+  if (typeof session !== "string" || !session || typeof id !== "string" || !id || message === undefined) {
+    return NextResponse.json({ error: "Invalid dock message" }, { status: 400 });
+  }
+  if (!serializeWebCardValue(message).ok) {
+    return NextResponse.json({ error: "Dock message is too large" }, { status: 413 });
+  }
+  const docks = getLiveRpcSession(session)?.docks;
+  const card = docks?.find(id);
+  if (!docks || !card) return missingDock();
+  try {
+    await card.onMessage(message);
+  } catch {
+    return NextResponse.json({ error: "Dock message handler failed" }, { status: 500 });
+  }
+  if (getLiveRpcSession(session)?.docks !== docks || docks.find(id) !== card) return missingDock();
+  return dockList(docks.list());
 }
 
 function moduleResponse(card: WebCardModuleRef): Response {

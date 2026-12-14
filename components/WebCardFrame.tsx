@@ -66,7 +66,17 @@ function useAppTheme() {
   return theme;
 }
 
-export function WebCardFrame({ title, loadModule, tool, props, requestId, fill = false, onAnswer, onMessage, onFallBack, onFailed }: {
+// Key events do not bubble out of a sandbox. Route unhandled Escape through the
+// same source-checked cancellation path as a card's cancel() action.
+const dockEscape = `<script>
+window.addEventListener("keydown", function (event) {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  parent.postMessage({ type: "pi-web-card:answer", cancelled: true }, "*");
+});
+</script>`;
+
+export function WebCardFrame({ title, loadModule, tool, props, requestId, fill = false, docked = false, onReady, onAnswer, onMessage, onFallBack, onFailed }: {
   /** The frame's accessible name: the tool's or the command card's. */
   title: string;
   /** Fetches the module; a new function loads it again. */
@@ -77,9 +87,12 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   requestId: string | null;
   /** Fill the container's height (a tab) instead of growing with the card. */
   fill?: boolean;
+  /** Keep composer focus and let Escape collapse the dock. */
+  docked?: boolean;
+  onReady?: () => void;
   onAnswer: (requestId: string, value: unknown) => void;
   onMessage?: (requestId: string, message: unknown) => void;
-  onFallBack: (requestId: string) => void;
+  onFallBack?: (requestId: string) => void;
   /** The card could not run: its host shows what it would without it. */
   onFailed: () => void;
 }) {
@@ -92,7 +105,10 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   const [frameLoaded, setFrameLoaded] = useState(false);
   const failedRef = useRef(false);
   const initSentRef = useRef(false);
-  const shell = useMemo(() => webCardShellHtml({ fill }), [fill]);
+  const shell = useMemo(() => {
+    const html = webCardShellHtml({ fill });
+    return docked ? html.replace("</body>", `${dockEscape}</body>`) : html;
+  }, [fill, docked]);
 
   const snapshot: WebCardSnapshot = useMemo(() => ({
     ...(tool ? { tool } : {}),
@@ -111,7 +127,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
     if (failedRef.current) return;
     failedRef.current = true;
     console.warn(`[pi-web] web card ${title} failed: ${reason}`);
-    if (requestIdRef.current) onFallBack(requestIdRef.current);
+    if (requestIdRef.current) onFallBack?.(requestIdRef.current);
     onFailed();
   }, [onFailed, onFallBack, title]);
 
@@ -150,6 +166,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       switch (message.type) {
         case "pi-web-card:ready":
           setReady(true);
+          onReady?.();
           break;
         case "pi-web-card:error":
           fail(message.message);
@@ -171,7 +188,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
     };
     window.addEventListener("message", onFrameMessage);
     return () => window.removeEventListener("message", onFrameMessage);
-  }, [fail, onAnswer, onMessage]);
+  }, [fail, onAnswer, onMessage, onReady]);
 
   useEffect(() => {
     if (ready) post({ type: "pi-web-card:update", card: snapshot });
@@ -179,8 +196,8 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
 
   // A card that waits on the person takes the keyboard, as the extension's panel would.
   useEffect(() => {
-    if (ready && requestId) frameRef.current?.focus();
-  }, [ready, requestId]);
+    if (ready && requestId && !docked) frameRef.current?.focus();
+  }, [ready, requestId, docked]);
 
   return (
     <iframe

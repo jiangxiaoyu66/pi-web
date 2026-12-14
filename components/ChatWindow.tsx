@@ -47,6 +47,7 @@ import { getUserMessageDraftImages, getUserMessageText } from "@/lib/composer-im
 import { DirectoryPicker } from "./DirectoryPicker";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
 import { QuoteSelectionPopover } from "./QuoteSelectionPopover";
+import { useDockCards } from "./useDockCards";
 import { ExtensionHeader, ExtensionStatusBar } from "./ExtensionStatusBar";
 import { AnsiText } from "./AnsiText";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys";
@@ -134,6 +135,7 @@ interface Props {
    * The main chat's side of the page's toolbar (branches, system prompt and tools, session info
    * and usage, the debug panel's reader); null once this chat unmounts.
    */
+  dockToolbar?: HTMLDivElement | null;
   onToolbarFeed?: (feed: ChatToolbarFeed | null) => void;
   /**
    * The main chat's long-lived custom UIs (a game a command opened), for the right panel's tabs;
@@ -319,7 +321,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
   );
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onHistoryReady, onSkillReadsChange, onOpenTurnSkills, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onComposerReady, onHistoryReady, onSkillReadsChange, onOpenTurnSkills, dockToolbar, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -890,6 +892,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     };
   }, [scrollContainerRef, transcriptShown]);
   const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
+  const docks = useDockCards(panel ? null : commandSessionId, webCardsRevision, dockToolbar, extensionStatuses);
   const webCardSessionId = session?.id;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
@@ -1564,9 +1567,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           </div>
         )}
         {chatInputElement}
+      </div>
+      {docks.panels}
+      <div className="flex min-h-0 flex-col">
         <ExtensionStatusBar
-          statuses={extensionStatuses}
-          widgets={extensionWidgets}
+          dockButtons={docks.buttons}
+          statuses={docks.statuses}
+          widgets={extensionWidgets.filter(({ key }) => !docks.replacesWidget(key))}
           footer={extensionFooter}
           onCommand={handleSend}
           commandsDisabled={sessionBusy}

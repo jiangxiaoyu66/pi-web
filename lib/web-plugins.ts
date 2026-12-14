@@ -56,14 +56,14 @@ export function isWebCardToolName(value: unknown): value is string {
   return typeof value === "string" && TOOL_NAME_PATTERN.test(value);
 }
 
-function isEntry(entry: unknown): entry is string {
+export function isWebCardEntry(entry: unknown): entry is string {
   return typeof entry === "string" && entry.length > 0 && entry.length <= 1024 && !entry.includes("\0");
 }
 
 export function parseToolCardMessage(data: unknown): WebCardRegistration | null {
   if (!data || typeof data !== "object") return null;
   const { tool, entry } = data as { tool?: unknown; entry?: unknown };
-  if (!isWebCardToolName(tool) || !isEntry(entry)) return null;
+  if (!isWebCardToolName(tool) || !isWebCardEntry(entry)) return null;
   return { tool, entry };
 }
 
@@ -81,7 +81,7 @@ export function parseClaimMessage(data: unknown): WebCardClaim | null {
       ? { toolCallId }
       : null;
   }
-  if (!isEntry(entry)) return null;
+  if (!isWebCardEntry(entry)) return null;
   if (placement !== undefined && placement !== "float" && placement !== "panel") return null;
   return {
     entry,
@@ -101,7 +101,10 @@ export class WebPluginHost {
   private readonly registrations = new Map<string, string>();
   private claimHandler: ((claim: WebCardClaim) => void) | null = null;
 
+  private readonly bus: WebPluginEventBus;
+
   constructor(bus: WebPluginEventBus) {
+    this.bus = bus;
     bus.on(WEB_CARD_CHANNEL, (data) => {
       const registration = parseToolCardMessage(data);
       if (registration) this.registrations.set(registration.tool, registration.entry);
@@ -110,6 +113,10 @@ export class WebPluginHost {
       const claim = parseClaimMessage(data);
       if (claim) this.claimHandler?.(claim);
     });
+  }
+
+  onDock(handler: (data: unknown) => void): () => void {
+    return this.bus.on("pi-web/v1/dock-card", handler);
   }
 
   onClaim(handler: ((claim: WebCardClaim) => void) | null): void {

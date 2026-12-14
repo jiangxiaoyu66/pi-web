@@ -87,7 +87,9 @@ export function ExtensionStatusBar({
   footer = null,
   onCommand,
   commandsDisabled = false,
+  dockButtons,
 }: {
+  dockButtons?: React.ReactNode;
   statuses: ExtensionStatusItem[];
   widgets?: ExtensionWidgetItem[];
   /** The lines of an extension's custom footer, `null` without one. */
@@ -99,14 +101,15 @@ export function ExtensionStatusBar({
   const cells = buildExtensionStatusCells(statuses, { customFooter: footer !== null });
   // A footer that draws nothing takes no room, as in pi's TUI.
   const footerText = footer && !footer.every(isBlankAnsiLine) ? footer.join("\n") : null;
-  if (cells.length === 0 && widgets.length === 0 && !footerText) return null;
+  const hasStatus = cells.length > 0 || !!dockButtons;
+  if (!hasStatus && widgets.length === 0 && !footerText) return null;
 
-  const hasCommands = cells.some((cell) => cell.kind === "command");
+  const hasCommands = !!dockButtons || cells.some((cell) => cell.kind === "command");
   const plainStatusLine = cells
     .map((cell) => (cell.kind === "text" ? stripAnsi(cell.text) : cell.label))
     .join(" ");
 
-  const statusLine = cells.length > 0 ? (
+  const statusLine = hasStatus ? (
     <div
       role="status"
       className="extension-status-line"
@@ -114,6 +117,7 @@ export function ExtensionStatusBar({
       title={plainStatusLine}
     >
       <span className="extension-status-text">
+        {dockButtons}
         {cells.map((cell, index) => cell.kind === "text" ? (
           <span key={index} className="extension-status-item">
             <AnsiText text={cell.text} />
@@ -137,7 +141,7 @@ export function ExtensionStatusBar({
 
   return (
     <div
-      className={`extension-status-shelf${widgets.length > 0 ? " has-widgets" : ""}${cells.length > 0 ? " has-status" : ""}${hasCommands ? " has-commands" : ""}${footerText ? " has-footer" : ""}`}
+      className={`extension-status-shelf${widgets.length > 0 ? " has-widgets" : ""}${hasStatus ? " has-status" : ""}${hasCommands ? " has-commands" : ""}${footerText ? " has-footer" : ""}`}
     >
       {widgets.length > 0 ? <ExtensionWidgets widgets={widgets}>{statusLine}</ExtensionWidgets> : statusLine}
       {footerText && (

@@ -141,7 +141,11 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
 
   /** Shows the statuses, widgets, footer and header a session state carries (`[]` and `null` clear them). */
   const applyExtensionDisplays = useCallback((state: ExtensionDisplayState | null | undefined) => {
-    if (state?.extensionStatuses !== undefined) setExtensionStatuses(state.extensionStatuses ?? []);
+    if (state?.extensionStatuses !== undefined) {
+      setExtensionStatuses(state.extensionStatuses ?? []);
+      // A /reload replaces dock registrations without reconnecting the stream.
+      setWebCardsRevision((revision) => revision + 1);
+    }
     if (state?.extensionWidgets !== undefined) setExtensionWidgets(state.extensionWidgets ?? []);
     if (state?.extensionFooter !== undefined) setExtensionFooter(frameLines(state.extensionFooter));
     if (state?.extensionHeader !== undefined) setExtensionHeader(frameLines(state.extensionHeader));
